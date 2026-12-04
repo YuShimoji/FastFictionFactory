@@ -5,7 +5,7 @@ Do not grow this file into procedures, status, roadmap, closeout templates, or h
 Read these repo-local files before changing product behavior or review claims:
 
 - `docs/project-context.md`
-- `docs/review/current-status.md`
+- `CONTINUATION.md`
 - `docs/workflow.md`
 - `docs/qa-gates.md`
 - `docs/decision-log.md`

@@ -70,7 +70,7 @@ node .\tools\generate-doc-nav.mjs --out .\build\doc-nav-candidate.yml
 
 ## 成果一覧 (Deliverables)
 
-タスクの成果は、ここに載る画像/動画で示す。載らず進展が確かめられないタスクは完了にしない。状態の正本は [`review/current-status.md`](review/current-status.md)、各版の詳細は [`../artifacts/ARTIFACTS.md`](../artifacts/ARTIFACTS.md)。
+タスクの成果は、ここに載る画像/動画で示す。載らず進展が確かめられないタスクは完了にしない。状態の正本は [`CONTINUATION.md`](../CONTINUATION.md)、各版の詳細は [`../artifacts/ARTIFACTS.md`](../artifacts/ARTIFACTS.md)。
 
 | 成果 | 種別 | 開く |
 | --- | --- | --- |
