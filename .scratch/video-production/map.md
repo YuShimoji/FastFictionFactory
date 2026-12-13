@@ -17,6 +17,8 @@ Label: wayfinder:map
 
 ## Decisions so far
 
+- [公開動画から分かることと、視聴者に確かめることを分ける](issues/02-observability.md) — 公開ページの観察、Studio の視聴行動、試写で聞く印象をそれぞれの根拠から記録する。
+
 <!-- 解決した子票の題名、リンク、判断の要点を一行ずつ記す。 -->
 
 ## Not yet specified
