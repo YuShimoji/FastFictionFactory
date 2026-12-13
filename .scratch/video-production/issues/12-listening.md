@@ -2,7 +2,8 @@
 
 Type: research
 Label: wayfinder:research
-Status: open
+Status: claimed
+Assignee: YuShimoji
 Blocked by: 03
 
 前提は[市場と実例動画のどの観察で企画や編集を変えるか](03-research-cycle.md)。
