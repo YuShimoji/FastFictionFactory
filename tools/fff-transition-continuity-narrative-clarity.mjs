@@ -12,12 +12,14 @@ import {
   stat,
   writeFile
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const execFile = promisify(execFileCallback);
+const require = createRequire(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_PACKAGE_ROOT = path.join(REPO_ROOT, "artifacts", "private-full-raster-candidate");
 const SOURCE_MODEL_PATH = path.join(SOURCE_PACKAGE_ROOT, "private-full-raster-candidate.json");
@@ -428,9 +430,7 @@ function bundledNodeModules() {
 }
 
 async function loadSharp() {
-  const modulePath = path.join(bundledNodeModules(), "sharp", "lib", "index.js");
-  const imported = await import(pathToFileURL(modulePath).href);
-  return imported.default || imported;
+  return require(path.join(bundledNodeModules(), "sharp"));
 }
 
 async function loadPlaywright() {
