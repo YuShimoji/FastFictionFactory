@@ -3,6 +3,7 @@
 Type: prototype
 Label: wayfinder:prototype
 Status: open
+Assignee: YuShimoji
 Blocked by: 08
 
 前提は[一つの作品をGUIでどこからでも再開するには何が必要か](08-gui.md)。
