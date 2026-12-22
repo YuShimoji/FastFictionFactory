@@ -1,6 +1,6 @@
 # HK-FF-003 tests/ の6本を回して結果と時間を記録する
 
-Status: open
+Status: hold board/cards/HK-FF-003.md へ移した
 種類: 定型の検証
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 読むファイル6本、実行6回、20分以内の想定

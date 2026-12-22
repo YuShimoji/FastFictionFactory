@@ -16,6 +16,12 @@ If a referenced file is missing, treat it as stale context, not as a blocker.
 
 For residual work, report purpose, effect, requirements, state, owner, and next move.
 
+## 現行の目標とかんばん
+
+- 現行の目標は `.scratch/video-production/map.md`。食い違うときは、旧作（真鍮の蛾・CASE_DIGEST）の方針を書いた文書より地図を優先する。
+- 作業は `board/cards/` のカードから取る。取り方と終え方は `board/README.md`。
+- かんばんのカードの範囲で作ったコード・文書は `master` へ通常 push してよい（本人 2026-12-23）。force push・公開・素材の現物の commit は含まない。
+
 ## Haiku 作業レーン
 
 - 調査・構造の書き出し・試作・定型の検証は、`docs/haiku/` の作業カードにして Claude Haiku に回せる。設計メモは `docs/haiku/README.md`、カードの一覧は `docs/haiku/cards/INDEX.md`、Haiku が毎回読むのは `docs/haiku/RUNBOOK.md`。

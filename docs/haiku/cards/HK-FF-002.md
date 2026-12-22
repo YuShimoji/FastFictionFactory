@@ -1,6 +1,6 @@
 # HK-FF-002 tools/ の18本を棚卸しする
 
-Status: open
+Status: hold board/cards/HK-FF-002.md へ移した
 種類: 調査
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 18本の先頭を読む、30分以内の想定
