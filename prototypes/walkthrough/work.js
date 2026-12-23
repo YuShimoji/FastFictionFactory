@@ -1,14 +1,16 @@
 // 票09の操作用見本。候補は探す音の違いだけを表し、素材の存在や採用を示さない。
 const works = {
   gloves: {
-    title: '手袋を買いに', job: '硬貨音の取得', last: '旧版 3:20（硬貨音なし）',
+    title: '手袋を買いに', job: '硬貨音の取得', mark: { scene: 'shop', note: '音が未着。語りと動作のつながりを確認', target: 'shop' },
+    original: { shop: { event: 'strike', time: '3:20', sound: null } },
+    timings: { strike: '3:35' },
     scenes: {
       mother: '母から硬貨を受け取る',
       shop: '店主が硬貨を確かめる'
     },
     gaps: {
       coin: {
-        title: '硬貨音', scene: 'shop', cue: '硬貨を合わせる',
+        title: '硬貨音', scene: 'shop', cue: '店主が硬貨を打ち合わせる',
         choices: {
           single: ['一度だけ鳴る', '短い打音で動作を示す'],
           pair: ['二度続けて鳴る', '二枚の硬貨が触れる音を重ねる']
@@ -17,7 +19,11 @@ const works = {
     }
   },
   stars: {
-    title: '双子の星', job: '泉の画角', last: '記録なし',
+    title: '双子の星', job: '泉の画角', mark: { scene: 'end', note: '初出と同じ泉だと分かるか', target: 'first' },
+    original: {
+      first: { photo: '泉の写真', crop: '全景' },
+      end: { photo: '泉の写真', crop: '全景' }
+    },
     scenes: { first: '泉で傷を洗う（初出）', end: '泉へ戻る（終盤）' },
     gaps: {}
   }
@@ -32,6 +38,14 @@ function initialState() {
   return { active: Object.keys(works)[0], jobs };
 }
 
+function prepareJobs(state) {
+  for (const [id, job] of Object.entries(state.jobs)) {
+    // FF-003の保存済み候補・並び・失敗回数を維持する。
+    job.draft ??= structuredClone(works[id].original);
+    job.mode ??= 'draft';
+  }
+}
+
 function current(state) {
   const work = works[state.active];
   const job = state.jobs[state.active];
@@ -39,20 +53,72 @@ function current(state) {
   const comparison = job.comparisons[job.gap];
   const order = gap ? Object.keys(gap.choices) : [];
   if (comparison?.reverse) order.reverse();
-  return { work, job, gap, comparison, order };
+  const { mode } = job;
+  const content = mode === 'old' || mode === 'mark' ? work.original
+    : mode === 'new' ? job.output : mode === 'alternate' ? job.alternate : job.draft;
+  let scene = mode === 'alternate' ? job.alternateScene : job.scene;
+  if (mode === 'mark') scene = work.mark.scene;
+  if (mode === 'old' || mode === 'new') {
+    const event = work.original[work.mark.scene].event;
+    scene = Object.keys(content).find(key => content[key].event === event);
+  }
+  return { work, job, gap, comparison, order, content, scene, use: content[scene] };
 }
 
 function act(state, action, id) {
-  const { work, job, gap, comparison } = current(state);
+  const { work, job, gap, comparison, scene } = current(state);
   switch (action) {
+    case 'home':
+      state.home = true;
+      break;
+    case 'mark':
+    case 'old':
+    case 'new':
+    case 'draft':
+      job.mode = action;
+      break;
+    case 'edit': {
+      const target = Object.keys(work.gaps).find(key => work.gaps[key].scene === work.mark.target);
+      return target && !job.draft[work.mark.target].sound
+        ? act(state, 'gap', target) : act(state, 'scene', work.mark.target);
+    }
+    case 'alternate':
+      job.alternate ??= structuredClone(work.original);
+      job.mode = 'alternate';
+      job.alternateScene ??= work.mark.target;
+      break;
+    case 'crop':
+      (job.mode === 'alternate' ? job.alternate : job.draft)[scene].crop = id;
+      break;
+    case 'apply':
+      if (gap.choices[comparison.selected]) {
+        const use = job.draft[gap.scene];
+        use.sound = comparison.selected;
+        use.time = work.timings[use.event];
+        job.gap = null;
+      }
+      break;
+    case 'export':
+      job.output = structuredClone(job.draft);
+      break;
+    case 'adopt':
+      job.adopted = true;
+      break;
     case 'work':
+      state.home = false;
       state.active = id;
       break;
     case 'scene':
+      if (job.mode === 'alternate') {
+        job.alternateScene = id;
+        break;
+      }
+      job.mode = 'draft';
       job.scene = id;
       job.gap = null;
       break;
     case 'gap':
+      job.mode = 'draft';
       job.scene = work.gaps[id].scene;
       job.gap = id;
       job.comparisons[id] ??= { selected: null, reverse: false, failures: {} };
@@ -94,6 +160,7 @@ function openDesk() {
       saved = false;
     }
   }
+  prepareJobs(state);
   if (!saved) save();
   return {
     state,

@@ -33,7 +33,15 @@ async function run() {
   try {
     await open();
     await shot('01-start');
-    await click('gap-coin');
+    const read = selector => page.locator(selector).innerText();
+    const job = () => page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem('fff.walkthrough.v1'));
+      return saved.jobs[saved.active];
+    });
+    const mark = async () => [await read('h1'), await read('.frame'), await read('#note')];
+    await click('mark-');
+    const coinMark = await mark();
+    await click('edit-');
     await click('select-pair');
     await click('get-');
     const before = await snapshot();
@@ -75,9 +83,87 @@ async function run() {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'gap-coin');
     assert.equal(await page.locator('#scene-shop').getAttribute('aria-pressed'), 'true');
     await shot('06-back');
+    await click('gap-coin');
+    await click('apply-');
+    assert.equal((await job()).output, undefined);
+    await click('mark-');
+    await click('edit-');
+    assert.equal((await job()).gap, null);
+    await click('export-');
+    assert.equal((await job()).adopted, undefined);
+    const cue = () => page.locator('.track').evaluate(el => ({
+      event: el.dataset.event, time: el.querySelector('b').innerText, label: el.innerText
+    }));
+    await click('old-');
+    const old = await cue();
+    assert.equal(old.time, '3:20');
+    assert.match(old.label, /未着/);
+    await shot('07-old');
+    await click('new-');
+    await click('adopt-');
+    const updated = await cue();
+    assert.equal(updated.time, '3:35');
+    assert.equal(old.event, 'strike');
+    assert.equal(updated.event, old.event);
+    for (const item of [old, updated]) assert.match(item.label, /店主が硬貨を打ち合わせる/);
+    assert.match(updated.label, /二度続けて鳴る/);
+    await shot('08-new');
+    await click('old-');
+    await page.reload();
+    assert.deepEqual(await cue(), old);
+    assert.equal((await job()).adopted, true);
+    await click('new-');
+    assert.deepEqual(await cue(), updated);
+    await click('mark-');
+    const returned = await mark();
+    assert.deepEqual(returned, coinMark);
+    assert.deepEqual(await cue(), old);
+    await shot('09-mark');
+    await click('home-');
+    assert.equal(await read('h1'), '作品と仕事を選ぶ');
+    await shot('10-jobs');
+    await click('work-stars');
+    await click('mark-');
+    const springMark = await mark();
+    assert.match(springMark[1], /終盤/);
+    await click('edit-');
+    const original = (await job()).draft;
+    assert.equal(original.first.photo, original.end.photo);
+    await click('crop-寄り');
+    await context.close();
+    await open();
+    const revised = (await job()).draft;
+    assert.equal(original.first.crop, '全景');
+    assert.deepEqual(revised, { ...original, first: { ...original.first, crop: '寄り' } });
+    const impact = await read('.impact');
+    assert.match(impact, /直接変更.*初出.*全景 → 寄り.*不変.*終盤.*全景/s);
+    await shot('11-impact');
+    await click('scene-end');
+    assert.match(await read('.frame'), /全景/);
+    await click('mark-');
+    assert.deepEqual(await mark(), springMark);
+    await click('alternate-');
+    assert.deepEqual((await job()).alternate, original);
+    await click('scene-end');
+    await click('crop-寄り');
+    await page.reload();
+    const alternate = (await job()).alternate;
+    assert.equal(alternate.end.crop, '寄り');
+    await shot('12-alternate');
+    await click('draft-');
+    const preserved = (await job()).draft;
+    assert.deepEqual(preserved, revised);
+    assert.match(await read('.frame'), /終盤.*全景/s);
+    await shot('13-preserved');
+    await click('work-gloves');
+    assert.deepEqual(await mark(), coinMark);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'check.json'), JSON.stringify({ before, reopened, resumed }, null, 2));
-    console.log('PASS offline restart, reload, sort, switch, resume, retry, return');
+    fs.writeFileSync(path.join(output, 'check.json'), JSON.stringify({
+      before, reopened, resumed, coinMark, old, updated, returned, springMark,
+      original, revised, impact, alternate, preserved,
+      検証外: '固定の見本による取得・書き出し・時刻と印の内容、実素材の画と聴感、時間衝突、本人の操作評価'
+    }, null, 2));
+    console.log('PASS offline restart, sort, resume, retry, version comparison, mark, jobs, crop, alternate');
   } finally {
     await context?.close();
   }
