@@ -3,243 +3,342 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { pathToFileURL } = require('node:url');
-const root = path.resolve(process.argv[2] || 'D:/AI-Runs/FastFictionFactory/walkthrough/FF-028');
 
-async function run(layout) {
-  const output = path.join(root, layout);
+const output = path.resolve(process.argv[2] || 'D:/AI-Runs/FastFictionFactory/walkthrough/FF-030');
+const indexUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
+
+async function diffPng(page, bufA, bufB) {
+  const dataA = 'data:image/png;base64,' + bufA.toString('base64');
+  const dataB = 'data:image/png;base64,' + bufB.toString('base64');
+  return page.evaluate(async ([srcA, srcB]) => {
+    const load = src => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Failed to decode screenshot PNG'));
+      img.src = src;
+    });
+    const [imgA, imgB] = await Promise.all([load(srcA), load(srcB)]);
+    if (imgA.width !== imgB.width || imgA.height !== imgB.height) {
+      return {
+        widthA: imgA.width, heightA: imgA.height,
+        widthB: imgB.width, heightB: imgB.height,
+        sizeMismatch: true,
+        changedPixels: imgA.width * imgA.height,
+        changedRatio: 1,
+        meanAbsDiff: 255
+      };
+    }
+    const w = imgA.width;
+    const h = imgA.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(imgA, 0, 0);
+    const a = ctx.getImageData(0, 0, w, h).data;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(imgB, 0, 0);
+    const b = ctx.getImageData(0, 0, w, h).data;
+    let changedPixels = 0;
+    let absSum = 0;
+    const totalPixels = w * h;
+    for (let i = 0; i < a.length; i += 4) {
+      const dr = Math.abs(a[i] - b[i]);
+      const dg = Math.abs(a[i + 1] - b[i + 1]);
+      const db = Math.abs(a[i + 2] - b[i + 2]);
+      const da = Math.abs(a[i + 3] - b[i + 3]);
+      if (dr + dg + db + da > 0) changedPixels++;
+      absSum += (dr + dg + db) / 3;
+    }
+    return {
+      width: w,
+      height: h,
+      sizeMismatch: false,
+      totalPixels,
+      changedPixels,
+      changedRatio: Number((changedPixels / totalPixels).toFixed(6)),
+      meanAbsDiff: Number((absSum / totalPixels).toFixed(4))
+    };
+  }, [dataA, dataB]);
+}
+
+function parseSeconds(mmss) {
+  const [m, s] = mmss.trim().split(':').map(Number);
+  return m * 60 + s;
+}
+
+async function waitForImages(page) {
+  await page.evaluate(async () => {
+    const imgs = [...document.querySelectorAll('img')];
+    await Promise.all(imgs.map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(resolve => {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      });
+    }));
+  });
+}
+
+async function assertImagesLoaded(page, label) {
+  await waitForImages(page);
+  const broken = await page.evaluate(() =>
+    [...document.querySelectorAll('img')]
+      .filter(img => !img.complete || img.naturalWidth === 0)
+      .map(img => img.src)
+  );
+  assert.deepEqual(broken, [], `${label}: broken images`);
+}
+
+async function main() {
   fs.mkdirSync(output, { recursive: true });
-  const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'walkthrough-'));
-  const steps = [];
-  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('fff.walkthrough.v1')));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'walkthrough-ff030-'));
   const errors = [];
-  let context, page;
+  const consoleErrors = [];
+  let context;
+  let page;
+
   async function open() {
     context = await chromium.launchPersistentContext(profile, {
-      channel: 'chrome', headless: true, offline: true, viewport: { width: 1280, height: 800 }
+      channel: 'chrome',
+      headless: true,
+      offline: true,
+      viewport: { width: 1280, height: 800 }
     });
     page = context.pages()[0];
-    page.setDefaultTimeout(4000);
-    page.on('pageerror', e => errors.push(e.message));
-    page.on('request', r => { if (!r.url().startsWith('file:')) errors.push(r.url()); });
-    await page.goto(pathToFileURL(path.join(__dirname, 'index.html')).href + '#' + layout);
-    assert.equal(await page.locator('[aria-current]').innerText(), '配置 ' + layout);
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
+    page.on('console', msg => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('request', r => {
+      const url = r.url();
+      if (!url.startsWith('file:') && !url.startsWith('data:')) {
+        errors.push(`external-request: ${url}`);
+      }
+    });
+    await page.goto(indexUrl);
+    await assertImagesLoaded(page, 'open');
   }
-  const click = async id => {
-    const target = page.locator('#' + id);
-    if (layout === 'B' && /^(scene|gap)-/.test(id) && !await target.isVisible()) {
-      const before = await saved();
-      await page.locator('#list-').click();
-      assert.deepEqual(await saved(), before);
-      assert.equal(await page.locator('.columns > :visible').count(), 1);
-    }
-    const label = await target.innerText();
-    await target.click();
-    const copy = await page.locator('h1, h2, .frame, .track, p, button:not(#list-, #detail-)')
-      .evaluateAll(nodes => nodes.map(node => node.textContent.trim()).sort());
-    steps.push({ id, label, state: await saved(), copy });
-  };
-  const shot = async name => {
+
+  async function shot(name) {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
-      if (await page.locator('#reset-').count()) {
-        assert.ok(await page.locator('#reset-').evaluate(el => el.offsetHeight < 60));
-      }
-      await page.screenshot({ path: path.join(output, name + '-' + width + '.png'), fullPage: true });
+      await waitForImages(page);
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        overflow.scrollWidth <= overflow.innerWidth,
+        `${name} @ ${width}px overflow: ${overflow.scrollWidth} > ${overflow.innerWidth}`
+      );
+      const primaryCount = await page.locator('button.go:visible').count();
+      assert.ok(primaryCount <= 1, `${name} @ ${width}px has ${primaryCount} primary buttons`);
+      await page.screenshot({
+        path: path.join(output, `${name}-${width}.png`),
+        fullPage: true
+      });
     }
     await page.setViewportSize({ width: 1280, height: 800 });
-  };
-  const snapshot = () => page.evaluate(() => ({
-    selected: [...document.querySelectorAll('[aria-pressed=true]')].map(b => b.id),
-    order: [...document.querySelectorAll('[data-action=select]')].map(b => b.id),
-    back: document.querySelector('#back-').textContent,
-    failure: document.querySelector('.error').innerText,
-    saved: JSON.parse(localStorage.getItem('fff.walkthrough.v1'))
-  }));
+    await waitForImages(page);
+  }
+
   try {
     await open();
-    const initial = await saved();
+
+    // 1. 初期状態の確認（案1・不要ボタンなし・素材表示・声不足）
+    const bodyText = await page.locator('body').innerText();
+    assert.match(bodyText, /双子の星/);
+    assert.match(bodyText, /泉で傷を洗う/);
+    assert.match(bodyText, /録音がまだありません/);
+    assert.match(bodyText, /試作用の見本/);
+    assert.match(bodyText, /Alexthomascv/);
+    assert.match(bodyText, /Koichi Hayakawa/);
+    assert.match(bodyText, /Alpsdake/);
+    assert.match(bodyText, /流れる水の動画/);
+    assert.equal(await page.locator('[data-action="select-scene"]').count(), 5);
+    assert.equal(await page.locator('button.go:visible').count(), 1);
+    assert.equal(await page.locator('a[href="#A"], a[href="#B"]').count(), 0);
+    for (const forbidden of ['配置 A', '配置 B', '別の作品を開く', 'ほかの画を探す', '水の音を聴いてみる', '旧版から別案', '元の印']) {
+      assert.ok(!bodyText.includes(forbidden), `unexpected UI text: ${forbidden}`);
+    }
+    const stripUrls = await page.evaluate(() =>
+      [...document.querySelectorAll('.strip img')].map(img => img.src)
+    );
+    assert.equal(stripUrls.length, 4);
+    for (const url of stripUrls) {
+      assert.match(url, /^file:\/\/\/D:\/AI-Runs\/FastFictionFactory\/materials\//);
+    }
+
+    assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'spring-wash');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-crop-id'), 'wide');
+    const firstBeforePng = await page.locator('.stage-media').screenshot();
+    const stripFirstBeforePng = await page.locator('[data-action="select-scene"][data-scene-id="spring-wash"] .crop-box').screenshot();
+    const stripEndBeforePng = await page.locator('[data-action="select-scene"][data-scene-id="spring-return"] .crop-box').screenshot();
     await shot('01-start');
-    const read = selector => page.locator(selector).innerText();
-    const job = () => page.evaluate(() => {
-      const saved = JSON.parse(localStorage.getItem('fff.walkthrough.v1'));
-      return saved.jobs[saved.active];
+
+    // 2. 再生で時刻が進み、境界（1:10）をまたぐと中央の画が自動で切り替わる
+    const startSec = parseSeconds(await page.locator('#current-time').innerText());
+    assert.equal(startSec, 84);
+    await page.locator('#play-btn').click();
+    await page.waitForTimeout(1300);
+    await page.locator('#play-btn').click();
+    const afterPlaySec = parseSeconds(await page.locator('#current-time').innerText());
+    assert.ok(afterPlaySec > startSec, `playback did not advance: ${startSec} -> ${afterPlaySec}`);
+
+    await page.locator('#scrubber').fill('68.5');
+    await page.locator('#scrubber').dispatchEvent('change');
+    await assertImagesLoaded(page, 'seek-night');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'night-duo');
+    await page.locator('#play-btn').click();
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.stage-media');
+      return stage && stage.getAttribute('data-scene-id') === 'spring-wash';
+    }, { timeout: 4000 });
+    await page.locator('#play-btn').click();
+    await assertImagesLoaded(page, 'crossed-boundary');
+    await shot('02-playing');
+
+    // 3. 帯のクリックで各場面へ移動（不足場面・終盤の元の画）
+    await page.locator('[data-action="select-scene"][data-scene-id="collapse-rescue"]').click();
+    assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'collapse-rescue');
+    assert.match(await page.locator('.stage-media').innerText(), /画がまだありません/);
+    assert.match(await page.locator('.stage-media').innerText(), /不足/);
+    await shot('03-missing');
+
+    await page.locator('[data-action="select-scene"][data-scene-id="spring-return"]').click();
+    await assertImagesLoaded(page, 'end-before');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'spring-return');
+    assert.equal(await page.locator('#current-time').innerText(), '8:35');
+    const endBeforePng = await page.locator('.stage-media').screenshot();
+    await shot('04-end-before');
+
+    // 4. 1:10 泉で傷を洗うを「寄った画に替える」→ 中央・帯が変わり、終盤は不変
+    await page.locator('[data-action="select-scene"][data-scene-id="spring-wash"]').click();
+    await assertImagesLoaded(page, 'wash-before-swap');
+    assert.equal(await page.locator('#current-time').innerText(), '1:10');
+    await page.locator('[data-action="swap-crop"]').click();
+    await assertImagesLoaded(page, 'wash-after-swap');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-crop-id'), 'near');
+    assert.equal(await page.locator('[data-action="select-scene"][data-scene-id="spring-wash"]').getAttribute('data-crop-id'), 'near');
+    assert.equal(await page.locator('[data-action="select-scene"][data-scene-id="spring-return"]').getAttribute('data-crop-id'), 'wide');
+    const statusText = await page.locator('.status-box').innerText();
+    assert.match(statusText, /替えました/);
+    assert.match(statusText, /8:35 泉へ戻る（全体のまま）/);
+    assert.equal(await page.locator('button.go:visible').count(), 1);
+    const firstAfterPng = await page.locator('.stage-media').screenshot();
+    const stripFirstAfterPng = await page.locator('[data-action="select-scene"][data-scene-id="spring-wash"] .crop-box').screenshot();
+    const stripEndAfterPng = await page.locator('[data-action="select-scene"][data-scene-id="spring-return"] .crop-box').screenshot();
+    await shot('05-swapped');
+
+    // 5. 前の画と見比べる
+    await page.locator('[data-action="toggle-compare"]').click();
+    await assertImagesLoaded(page, 'compare');
+    const compareCards = page.locator('.compare-card .crop-box');
+    assert.equal(await compareCards.count(), 2);
+    const cmpBeforePng = await compareCards.nth(0).screenshot();
+    const cmpAfterPng = await compareCards.nth(1).screenshot();
+    const compareDiff = await diffPng(page, cmpBeforePng, cmpAfterPng);
+    assert.ok(compareDiff.changedRatio > 0.5, `compare images too similar: ${JSON.stringify(compareDiff)}`);
+    await shot('06-compare');
+    await page.locator('[data-action="toggle-compare"]').click();
+    await assertImagesLoaded(page, 'compare-closed');
+
+    // 6. 閉じて開き直しても残る
+    await context.close();
+    await open();
+    assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'spring-wash');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-crop-id'), 'near');
+    assert.equal(await page.locator('[data-action="select-scene"][data-scene-id="spring-return"]').getAttribute('data-crop-id'), 'wide');
+    assert.match(await page.locator('.status-box').innerText(), /替えました/);
+    assert.equal(await page.locator('[data-action="toggle-compare"]').count(), 1);
+    assert.equal(await page.locator('[data-action="revert-crop"]').count(), 1);
+    const firstReopenedPng = await page.locator('.stage-media').screenshot();
+    await shot('07-reopened');
+
+    // 7. 再開後に終盤を開き、替える前と画素が完全一致することを確かめる
+    await page.locator('[data-action="select-scene"][data-scene-id="spring-return"]').click();
+    await assertImagesLoaded(page, 'end-after');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-crop-id'), 'wide');
+    assert.match(await page.locator('.status-box').innerText(), /「全体」のまま/);
+    const endAfterPng = await page.locator('.stage-media').screenshot();
+    await shot('08-end-after');
+
+    // 8. 序盤へ戻って「元の画に戻す」→ 画素が元に戻る
+    await page.locator('[data-action="select-scene"][data-scene-id="spring-wash"]').click();
+    await assertImagesLoaded(page, 'wash-before-revert');
+    await page.locator('[data-action="revert-crop"]').click();
+    await assertImagesLoaded(page, 'wash-reverted');
+    assert.equal(await page.locator('.stage-media').getAttribute('data-crop-id'), 'wide');
+    assert.match(await page.locator('.status-box').innerText(), /戻しました/);
+    const firstRevertedPng = await page.locator('.stage-media').screenshot();
+    await shot('09-reverted');
+
+    // 9. 画素差分の検証
+    // 注意: 01-start の stage には tag が無いので、05-swapped は tag ありで比較する。
+    // 中央の画そのもの（crop-box 内）ではなく stage-media 全体の比較に加え、
+    // 09-reverted と 01-start（どちらも tag なし・全体）の完全一致も確認する。
+    const firstSwapDiff = await diffPng(page, firstBeforePng, firstAfterPng);
+    const endUnchangedDiff = await diffPng(page, endBeforePng, endAfterPng);
+    const reopenPersistedDiff = await diffPng(page, firstAfterPng, firstReopenedPng);
+    const revertRestoredDiff = await diffPng(page, firstBeforePng, firstRevertedPng);
+    const stripFirstDiff = await diffPng(page, stripFirstBeforePng, stripFirstAfterPng);
+    const stripEndDiff = await diffPng(page, stripEndBeforePng, stripEndAfterPng);
+
+    assert.ok(firstSwapDiff.changedPixels > 0 && firstSwapDiff.changedRatio > 0.5,
+      `first scene pixels should differ strongly: ${JSON.stringify(firstSwapDiff)}`);
+    assert.equal(endUnchangedDiff.changedPixels, 0,
+      `end scene pixels must be unchanged: ${JSON.stringify(endUnchangedDiff)}`);
+    assert.equal(reopenPersistedDiff.changedPixels, 0,
+      `reopened first scene pixels must match swapped: ${JSON.stringify(reopenPersistedDiff)}`);
+    assert.equal(revertRestoredDiff.changedPixels, 0,
+      `reverted first scene pixels must match initial: ${JSON.stringify(revertRestoredDiff)}`);
+    assert.ok(stripFirstDiff.changedPixels > 0 && stripFirstDiff.changedRatio > 0.2,
+      `strip thumbnail for changed scene should change: ${JSON.stringify(stripFirstDiff)}`);
+    assert.equal(stripEndDiff.changedPixels, 0,
+      `strip thumbnail for unchanged scene must not change: ${JSON.stringify(stripEndDiff)}`);
+
+    // 10. 欠損画像のフォールバック確認（要素に error を発火させ「不足」表示へ切り替わる）
+    await page.evaluate(() => {
+      const img = document.querySelector('.stage-media img');
+      img.dispatchEvent(new Event('error'));
     });
-    const mark = async () => [await read('h1'), await read('.frame'), await read('#note')];
-    await click('mark-');
-    const coinMark = await mark();
-    await click('edit-');
-    await click('select-pair');
-    await click('get-');
-    const before = await snapshot();
-    assert.deepEqual(before.selected, ['work-gloves', 'scene-shop', 'gap-coin', 'select-pair']);
-    assert.match(before.back, /店主が硬貨を確かめる/);
-    assert.match(before.failure, /取得失敗/);
-    await shot('02-failure');
-    for (const next of [layout === 'A' ? 'B' : 'A', layout]) {
-      await page.locator(`a[href="#${next}"]`).click();
-      await page.locator(`a[aria-current][href="#${next}"]`).waitFor();
-      assert.deepEqual(await snapshot(), before);
-    }
-    await context.close();
-    await open();
-    const reopened = await snapshot();
-    assert.deepEqual(reopened, before);
-    await page.reload();
-    assert.deepEqual(await snapshot(), before);
-    await shot('03-reopened');
-    await click('sort-');
-    const sorted = await snapshot();
-    assert.deepEqual(sorted.order, before.order.slice().reverse());
-    assert.deepEqual(sorted.selected, before.selected);
-    await click('work-stars');
-    await click('scene-end');
-    await shot('04-stars');
-    await context.close();
-    await open();
-    assert.equal(await page.locator('#scene-end').getAttribute('aria-pressed'), 'true');
-    await click('work-gloves');
-    const resumed = await snapshot();
-    assert.deepEqual(resumed.saved.jobs.gloves, sorted.saved.jobs.gloves);
-    assert.deepEqual(resumed.selected, before.selected);
-    assert.deepEqual(resumed.order, sorted.order);
-    assert.equal(resumed.failure, before.failure);
-    assert.equal(resumed.back, before.back);
-    await shot('05-resumed');
-    await click('select-single');
-    assert.equal(await page.locator('.error').count(), 0);
-    await click('select-pair');
-    await click('get-');
-    assert.match((await snapshot()).failure, /2回/);
-    await click('back-');
-    if (layout === 'A') assert.equal(await page.evaluate(() => document.activeElement.id), 'gap-coin');
-    else {
-      assert.ok(await page.locator('.frame').isVisible());
-      await page.locator('#list-').click();
-      await page.locator('#detail-').click();
-      assert.ok(await page.locator('.frame').isVisible());
-    }
-    assert.equal(await page.locator('#scene-shop').getAttribute('aria-pressed'), 'true');
-    assert.match(await read('#work-gloves'), /取得失敗/);
-    await shot('06-back');
-    await click('gap-coin');
-    await click('apply-');
-    assert.equal((await job()).output, undefined);
-    await click('mark-');
-    await click('edit-');
-    assert.equal((await job()).gap, null);
-    await click('export-');
-    assert.equal((await job()).adopted, undefined);
-    const cue = () => page.locator('.track').evaluate(el => ({
-      event: el.dataset.event, time: el.querySelector('b').innerText, label: el.innerText
-    }));
-    await click('old-');
-    const old = await cue();
-    assert.equal(old.time, '3:20');
-    assert.match(old.label, /未着/);
-    await shot('07-old');
-    await click('new-');
-    await click('adopt-');
-    const updated = await cue();
-    assert.equal(updated.time, '3:35');
-    assert.equal(old.event, 'strike');
-    assert.equal(updated.event, old.event);
-    for (const item of [old, updated]) assert.match(item.label, /店主が硬貨を打ち合わせる/);
-    assert.match(updated.label, /二度続けて鳴る/);
-    await shot('08-new');
-    await click('old-');
-    await page.reload();
-    assert.deepEqual(await cue(), old);
-    assert.equal((await job()).adopted, true);
-    await click('new-');
-    assert.deepEqual(await cue(), updated);
-    await click('mark-');
-    const returned = await mark();
-    assert.deepEqual(returned, coinMark);
-    assert.deepEqual(await cue(), old);
-    await shot('09-mark');
-    await click('home-');
-    assert.equal(await read('h1'), '作品と仕事を選ぶ');
-    assert.match(await read('#work-gloves'), /前回の続き.*硬貨音の取得/s);
-    assert.doesNotMatch(await read('#work-stars'), /前回/);
-    await shot('10-jobs');
-    await click('work-stars');
-    await click('mark-');
-    const springMark = await mark();
-    assert.match(springMark[1], /終盤/);
-    await click('edit-');
-    const original = (await job()).draft;
-    assert.equal(original.first.photo, original.end.photo);
-    await click('crop-寄り');
-    await context.close();
-    await open();
-    const revised = (await job()).draft;
-    assert.equal(original.first.crop, '全景');
-    assert.deepEqual(revised, { ...original, first: { ...original.first, crop: '寄り' } });
-    const impact = await read('.impact');
-    assert.match(impact, /直接変更.*初出.*全景 → 寄り.*不変.*終盤.*全景/s);
-    await shot('11-impact');
-    await click('scene-end');
-    assert.match(await read('.frame'), /全景/);
-    await click('mark-');
-    assert.deepEqual(await mark(), springMark);
-    await click('alternate-');
-    assert.deepEqual((await job()).alternate, original);
-    await click('scene-end');
-    await click('crop-寄り');
-    await page.reload();
-    const alternate = (await job()).alternate;
-    assert.equal(alternate.end.crop, '寄り');
-    await shot('12-alternate');
-    await click('draft-');
-    const preserved = (await job()).draft;
-    assert.deepEqual(preserved, revised);
-    assert.match(await read('.frame'), /終盤.*全景/s);
-    await shot('13-preserved');
-    await click('work-gloves');
-    assert.deepEqual(await mark(), coinMark);
-    // 採用後に選び直しても、書き出し済みの新版は書き出し直すまで変わらない。
-    await click('draft-');
-    await click('gap-coin');
-    await click('select-single');
-    await click('get-');
-    await click('apply-');
-    assert.equal((await job()).draft.shop.sound, 'single');
-    assert.equal((await job()).output.shop.sound, 'pair');
-    await shot('14-reselected');
-    await click('export-');
-    assert.equal((await job()).output.shop.sound, 'single');
-    assert.equal((await job()).adopted, undefined);
-    const completed = await saved();
-    page.once('dialog', dialog => dialog.dismiss());
-    await click('reset-');
-    assert.deepEqual(await saved(), completed);
-    for (const id of ['gloves', 'stars']) {
-      await click('work-' + id);
-      const beforeReset = await saved();
-      page.once('dialog', dialog => dialog.accept());
-      await click('reset-');
-      await page.reload();
-      beforeReset.jobs[id] = initial.jobs[id];
-      assert.deepEqual(await saved(), beforeReset);
-    }
-    assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'check.json'), JSON.stringify({
-      before, reopened, resumed, coinMark, old, updated, returned, springMark,
-      original, revised, impact, alternate, preserved, steps,
-      検証外: '固定の見本による取得・書き出し・時刻と印の内容、実素材の画と聴感、時間衝突、本人の操作評価'
-    }, null, 2));
-    console.log(layout, 'PASS offline restart, sort, resume, retry, version comparison, mark, jobs, crop, alternate, reset');
-    return steps;
+    const fallbackText = await page.locator('.stage-media').innerText();
+    assert.match(fallbackText, /不足/);
+    assert.match(fallbackText, /Stream_with_pebbles\.jpg/);
+
+    assert.deepEqual(errors, [], `unexpected runtime/network errors: ${errors.join('; ')}`);
+    assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join('; ')}`);
+
+    const report = {
+      passed: true,
+      url: indexUrl,
+      playback: { startSec, afterPlaySec, crossedBoundaryTo: 'spring-wash' },
+      pixelDiffs: {
+        firstBeforeVsAfter: firstSwapDiff,
+        endBeforeVsAfter: endUnchangedDiff,
+        firstAfterVsReopened: reopenPersistedDiff,
+        firstBeforeVsReverted: revertRestoredDiff,
+        compareBeforeVsAfter: compareDiff,
+        stripFirstBeforeVsAfter: stripFirstDiff,
+        stripEndBeforeVsAfter: stripEndDiff
+      },
+      viewportsChecked: [1280, 390],
+      screenshots: fs.readdirSync(output).filter(f => f.endsWith('.png')).sort(),
+      note: '自動操作と画素差分の確認のみ。使いやすさの合否は含まない。'
+    };
+    fs.writeFileSync(path.join(output, 'check.json'), JSON.stringify(report, null, 2));
+    console.log('PASS FF-030', JSON.stringify(report.pixelDiffs));
   } finally {
     await context?.close();
+    fs.rmSync(profile, { recursive: true, force: true });
   }
 }
-async function compare() {
-  const a = await run('A');
-  const b = await run('B');
-  assert.deepEqual(b, a);
-  console.log('PASS identical actions, labels and saved states:', a.length);
-}
-compare().catch(error => { console.error(error); process.exitCode = 1; });
+
+main().catch(err => {
+  console.error(err);
+  process.exitCode = 1;
+});

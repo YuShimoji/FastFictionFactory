@@ -1,173 +1,413 @@
-const desk = openDesk();
-const main = document.querySelector('main');
-// 移動だけは仕事の保存対象に含めない。
-let listing = false;
+const store = openWalkthroughStore();
+const app = document.getElementById('app');
 
-function button(action, id, label, pressed, extra = '') {
-  const toggle = pressed == null ? '' : `aria-pressed="${pressed}"`;
-  return `<button id="${action}-${id}" data-action="${action}" data-id="${id}" ${toggle} ${extra}>${label}</button>`;
+let playing = false;
+let rafId = null;
+let lastFrameAt = 0;
+let revertedNotice = '';
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
-function jobs() {
-  return Object.entries(works).map(([id, work]) => {
-    const active = !desk.state.home && id === desk.state.active;
-    const job = desk.state.jobs[id];
-    const label = active ? '作業中' : id === desk.state.active ? '前回の続き' : '続きへ';
-    const failed = Object.entries(work.gaps).some(([gap, item]) => {
-      const comparison = job.comparisons[gap];
-      return !job.draft[item.scene].sound && comparison?.failures[comparison.selected];
-    });
-    return button('work', id, `<strong>${work.title}</strong>
-      <small>${label} ・ ${work.job}${failed ? '（取得失敗）' : ''}</small>
-      <small>開く画面 ・ ${modes[job.mode]}</small>`, active);
+function getActiveCropId(scene) {
+  if (!scene?.assetId) return null;
+  const asset = ASSETS[scene.assetId];
+  const saved = store.state.crops[scene.id];
+  return saved && asset.crops[saved] ? saved : scene.initialCrop || asset.defaultCrop;
+}
+
+function cropImgStyle(crop) {
+  return `object-position:${crop.objectPosition};transform-origin:${crop.transformOrigin};transform:scale(${crop.scale})`;
+}
+
+function renderMediaBox(scene, cropId, options = {}) {
+  const { mini = false, tag = '' } = options;
+  if (!scene.assetId) {
+    if (mini) return '<div class="missing-mini">画なし</div>';
+    return `<div class="missing-frame" role="img" aria-label="${escapeHtml(scene.title)}：画がまだありません">
+      <strong>画がまだありません</strong>
+      <span>不足：実素材が未取得です</span>
+    </div>`;
+  }
+  const asset = ASSETS[scene.assetId];
+  const crop = asset.crops[cropId] || asset.crops[asset.defaultCrop];
+  const tagHtml = tag ? `<span class="stage-tag">${escapeHtml(tag)}</span>` : '';
+  return `<div class="crop-box" data-asset-id="${escapeHtml(asset.id)}" data-crop-id="${escapeHtml(crop.id)}">
+    <img src="${escapeHtml(asset.url)}" alt="${escapeHtml(scene.title)}（${escapeHtml(crop.name)}）" style="${escapeHtml(cropImgStyle(crop))}" data-fallback-file="${escapeHtml(asset.file)}" data-mini="${mini ? '1' : '0'}">
+    ${tagHtml}
+  </div>`;
+}
+
+function attachImageFallbacks(root) {
+  for (const img of root.querySelectorAll('img[data-fallback-file]')) {
+    img.addEventListener('error', () => {
+      const box = img.parentElement;
+      if (!box) return;
+      const mini = img.dataset.mini === '1';
+      const file = img.dataset.fallbackFile;
+      if (mini) {
+        box.className = 'missing-mini';
+        box.textContent = '不足';
+      } else {
+        box.className = 'missing-frame';
+        box.innerHTML = `<strong>素材が見つかりません</strong><span>不足：${escapeHtml(file)}</span>`;
+      }
+    }, { once: true });
+  }
+}
+
+function renderStage(scene) {
+  const cropId = getActiveCropId(scene);
+  const change = store.state.lastChange;
+  const canCompare = Boolean(
+    store.state.comparing &&
+    change &&
+    change.sceneId === scene.id &&
+    scene.assetId
+  );
+
+  if (canCompare) {
+    const asset = ASSETS[scene.assetId];
+    const fromCrop = asset.crops[change.from];
+    const toCrop = asset.crops[change.to];
+    return `<div class="stage-media compare-mode" data-scene-id="${escapeHtml(scene.id)}" data-crop-id="compare:${escapeHtml(change.from)}:${escapeHtml(change.to)}">
+      <div class="compare-card">
+        <span class="compare-label">前の画（${escapeHtml(fromCrop.name)}）</span>
+        ${renderMediaBox(scene, change.from)}
+      </div>
+      <div class="compare-card">
+        <span class="compare-label current">今の画（${escapeHtml(toCrop.name)}）</span>
+        ${renderMediaBox(scene, change.to)}
+      </div>
+    </div>`;
+  }
+
+  const tag = change && change.sceneId === scene.id && scene.assetId
+    ? `今の画：${ASSETS[scene.assetId].crops[cropId].name}`
+    : '';
+  return `<div class="stage-media" data-scene-id="${escapeHtml(scene.id)}" data-crop-id="${escapeHtml(cropId || 'none')}">
+    ${renderMediaBox(scene, cropId, { tag })}
+  </div>`;
+}
+
+function renderStrip(activeSceneId) {
+  const columns = WORK.scenes
+    .map(sc => `${Math.max(1, sc.end - sc.start)}fr`)
+    .join(' ');
+  const items = WORK.scenes.map(sc => {
+    const cropId = getActiveCropId(sc);
+    const isSelected = sc.id === activeSceneId;
+    const classes = ['strip-item'];
+    if (isSelected) classes.push('selected');
+    if (!sc.assetId) classes.push('missing');
+    const cropName = sc.assetId ? ` ・ ${ASSETS[sc.assetId].crops[cropId].name}` : '';
+    const aria = `${formatTime(sc.start)} ${sc.title}${cropName}`;
+    return `<button type="button" class="${classes.join(' ')}" data-action="select-scene" data-scene-id="${escapeHtml(sc.id)}" data-crop-id="${escapeHtml(cropId || 'none')}" aria-pressed="${isSelected}" aria-label="${escapeHtml(aria)}">
+      ${renderMediaBox(sc, cropId, { mini: true })}
+      <span class="strip-caption"><small>${formatTime(sc.start)}</small>${escapeHtml(sc.stripLabel)}</span>
+    </button>`;
   }).join('');
+  return `<div class="strip" style="grid-template-columns:${columns}" role="group" aria-label="場面の帯">${items}</div>`;
 }
 
-function choices({ work, job, gap, comparison, order }) {
-  if (!gap) return `<h2>使用箇所</h2><strong>${work.scenes[job.scene]}</strong>
-    <p>${Object.keys(work.gaps).length ? '不足一覧から、比較する素材を選べます。' : '泉の画角を確認する場面を選べます。'}</p>`;
-  const { selected, failures, reverse } = comparison;
-  const count = failures[selected];
-  return `<div class="row"><h2>${gap.title}の候補</h2>
-    ${button('sort', '', reverse ? '↑ 元の順に戻す' : '↓ 逆順にする')}</div>
-    <p>見本 ・ すべて未着</p>
-    ${order.map(id => button('select', id,
-      `<strong>${selected === id ? '◉' : '○'}　${gap.choices[id][0]}</strong>
-       <small>${gap.choices[id][1]}</small>`, selected === id)).join('')}
-    ${button('get', '', count ? '再取得を試す' : '取得を試す', null,
-      selected ? 'class="primary"' : 'class="primary" disabled')}
-    <div role="status">${count ? `<p class="error"><b>取得失敗（${count}回）</b><br>見本のため取得できません。別の候補も選べます。</p>` : ''}</div>
-    ${count ? button('apply', '', '入手済みと仮定し、この動作の打点に採用（見本）') : ''}
-    ${button('back', '', '← ' + work.scenes[job.scene] + ' に戻る')}`;
+function renderInspector(scene) {
+  const range = `${formatTime(scene.start)} 〜 ${formatTime(scene.end)}`;
+  const asset = scene.assetId ? ASSETS[scene.assetId] : null;
+  const activeCropId = getActiveCropId(scene);
+  const sharedOthers = getOtherScenesSharingAsset(scene);
+  const change = store.state.lastChange;
+  const isChangedHere = Boolean(change && change.sceneId === scene.id && asset);
+  const parts = [];
+
+  parts.push(`<h2>選んでいる場面</h2>`);
+  parts.push(`<div><div class="scene-heading">${escapeHtml(scene.title)}</div><div class="scene-range">${range}</div></div>`);
+
+  if (!asset) {
+    parts.push(`<p class="desc">${escapeHtml(scene.summary)}</p>`);
+    if (scene.note) parts.push(`<p class="note">${escapeHtml(scene.note)}</p>`);
+  } else if (isChangedHere) {
+    const fromCrop = asset.crops[change.from];
+    const toCrop = asset.crops[change.to];
+    const unchangedLines = sharedOthers.map(other => {
+      const otherCropName = asset.crops[getActiveCropId(other)].name;
+      return `${formatTime(other.start)} ${other.stripLabel}（${otherCropName}のまま）`;
+    });
+    parts.push(`<div class="status-box" role="status">
+      <strong>この場面を「${escapeHtml(toCrop.name)}」に替えました</strong>
+      <span>変更：${formatTime(scene.start)} ${escapeHtml(scene.stripLabel)}</span>
+      <span>画角：${escapeHtml(fromCrop.name)} → ${escapeHtml(toCrop.name)}</span>
+      ${unchangedLines.length ? `<span>不変：${escapeHtml(unchangedLines.join('、'))}</span>` : ''}
+    </div>`);
+    parts.push(`<div class="preview-block">
+      <span class="preview-label">前の画（${escapeHtml(fromCrop.name)}）</span>
+      ${renderMediaBox(scene, change.from)}
+    </div>`);
+    const compareLabel = store.state.comparing ? '見比べを閉じる' : '前の画と見比べる';
+    parts.push(`<button type="button" class="go" data-action="toggle-compare">${compareLabel}</button>`);
+    parts.push(`<button type="button" class="alt" data-action="revert-crop">元の画に戻す</button>`);
+  } else if (Array.isArray(scene.cropOptions) && scene.cropOptions.length > 1) {
+    const nextCropId = scene.cropOptions.find(id => id !== activeCropId) || scene.cropOptions[0];
+    const nextCrop = asset.crops[nextCropId];
+    if (revertedNotice) {
+      parts.push(`<div class="status-box reverted" role="status"><strong>${escapeHtml(revertedNotice)}</strong></div>`);
+    }
+    parts.push(`<p class="desc">${escapeHtml(scene.summary)}</p>`);
+    parts.push(`<div class="preview-block">
+      <span class="preview-label">替える画の見本（${escapeHtml(nextCrop.name)}）</span>
+      ${renderMediaBox(scene, nextCropId)}
+    </div>`);
+    parts.push(`<button type="button" class="go" data-action="swap-crop" data-crop-id="${escapeHtml(nextCropId)}">${escapeHtml(nextCrop.actionLabel || `${nextCrop.name}の画に替える`)}</button>`);
+    if (sharedOthers.length) {
+      const othersText = sharedOthers
+        .map(sc => `${formatTime(sc.start)} ${sc.stripLabel}`)
+        .join('・');
+      parts.push(`<p class="note">替わるのはこの場面だけ。${escapeHtml(othersText)} はそのままです。</p>`);
+    }
+  } else {
+    parts.push(`<p class="desc">${escapeHtml(scene.summary)}</p>`);
+    if (change && sharedOthers.some(sc => sc.id === change.sceneId)) {
+      const changedScene = getSceneById(change.sceneId);
+      const changedCropName = asset.crops[getActiveCropId(changedScene)].name;
+      const myCropName = asset.crops[activeCropId].name;
+      parts.push(`<div class="status-box reverted" role="status">
+        <strong>この場面は「${escapeHtml(myCropName)}」のままです</strong>
+        <span>${formatTime(changedScene.start)} ${escapeHtml(changedScene.stripLabel)} は「${escapeHtml(changedCropName)}」に替わりました。</span>
+      </div>`);
+    }
+    if (scene.note) parts.push(`<p class="note">${escapeHtml(scene.note)}</p>`);
+  }
+
+  if (asset) {
+    parts.push(`<p class="scene-credit">素材：「${escapeHtml(asset.label)}」 ${escapeHtml(asset.author)}（${escapeHtml(asset.license)}）</p>`);
+  }
+
+  return parts.join('');
 }
 
-const modes = {
-  draft: '作業案', mark: '試写した旧版の印', old: '旧版 ・ 試写済み',
-  new: '新版 ・ 書き出し済み', alternate: '別案 ・ 旧版から'
-};
-
-function impact({ work, content, use }) {
-  const changed = [], same = [];
-  for (const [id, item] of Object.entries(content)) {
-    if (item.photo !== use.photo) continue;
-    const before = work.original[id].crop;
-    const label = work.scenes[id] + '　';
-    if (before === item.crop) same.push(label + item.crop);
-    else changed.push(label + before + ' → ' + item.crop);
-  }
-  return changed.length ? `<div class="impact" role="status"><b>直接変更</b>
-    <p>${changed.join('<br>')}</p><b>不変</b><p>${same.join('<br>') || 'なし'}</p></div>` : '';
+function renderCredits() {
+  const uniqueAssets = Object.values(ASSETS);
+  const creditList = uniqueAssets
+    .map(a => `${a.label}: ${a.author}（${a.license}）`)
+    .join(' ／ ');
+  return `<footer class="credit">
+    <p>${escapeHtml(WORK.sampleNotice)}</p>
+    <p>素材：${escapeHtml(creditList)}</p>
+    <p>${escapeHtml(WORK.adoptionNote)}</p>
+  </footer>`;
 }
 
-function controls(view) {
-  const { work, job, use, scene } = view;
-  const { mode, output } = job;
-  const mark = work.mark;
-  const targetGap = Object.keys(work.gaps).find(id => work.gaps[id].scene === mark.target);
-  const compare = output ? button('old', '', '旧版　未着', mode === 'old') +
-    button('new', '', '新版　音あり（見本）', mode === 'new') : '';
-  const alternate = button('alternate', '', '旧版から別案を開く');
-  const back = button('draft', '', '元の作業案に戻る');
-  if (mode === 'mark') {
-    return `<h2>元の印 ・ 旧版 ${use.time || ''}</h2><p id="note">${mark.note}</p>
-      ${compare || button('edit', '', !targetGap ? '作業案で初出を直す'
-        : job.draft[mark.target].sound ? '作業案の打点を確認する' : '不足の候補を開く')}
-      ${alternate}${back}`;
+function updatePlayheadUI() {
+  const timeEl = document.getElementById('current-time');
+  const scrubber = document.getElementById('scrubber');
+  const playBtn = document.getElementById('play-btn');
+  const ratio = (store.state.time / WORK.duration) * 100;
+  if (timeEl) timeEl.textContent = formatTime(store.state.time);
+  if (scrubber) {
+    scrubber.value = String(store.state.time);
+    scrubber.style.background = `linear-gradient(90deg, #14614f ${ratio}%, #d5dad6 ${ratio}%)`;
   }
-  if (mode === 'old' || mode === 'new') {
-    return `<h2>同じ動作を比較</h2>${compare}
-      <p>音の有無だけを示します。聞き取りやすさは未判定です。</p>
-      ${mode === 'old' ? alternate : !job.adopted ? button('adopt', '', '新版を採用する（見本）') : ''}
-      ${back}`;
+  if (playBtn) {
+    playBtn.textContent = playing ? '❚❚' : '▶';
+    playBtn.setAttribute('aria-label', playing ? '一時停止' : '再生');
   }
-  const returnLink = mode === 'alternate' ? '<p>元の作業案も保持しています。</p>' + back : '';
-  if (use?.photo) {
-    const next = use.crop === '全景' ? '寄り' : '全景';
-    return `<h2>画角 ・ この一箇所</h2><p>${work.scenes[scene]}</p>
-      ${button('crop', next, 'ここだけ「' + next + '」に変更')}
-      ${impact(view)}${returnLink}`;
-  }
-  if (returnLink) return returnLink;
-  if (use?.sound && !job.gap) {
-    const current = output && JSON.stringify(output) === JSON.stringify(job.draft);
-    return `<h2>${work.gaps[targetGap].title} ・ 採用後の見本</h2><p>動作の打点に合わせました。</p>
-      ${output && !current ? '<p>書き出した新版の後に、作業案の音を変えています。</p>' : ''}
-      ${current ? compare : button('export', '', '新版を書き出す（見本）', null, 'class="primary"')}
-      ${button('gap', targetGap, '候補を選び直す')}`;
-  }
-  return choices(view);
 }
 
-function render(focus) {
-  const view = current(desk.state);
-  const { work, job, scene, use } = view;
-  const single = location.hash === '#B';
-  const layout = single ? 'B' : 'A';
-  document.title = '制作机 ｜ 配置 ' + layout;
-  main.classList.toggle('single', single);
-  const list = single && listing;
-  const choosing = job.mode === 'draft' && view.gap;
-  const place = choosing ? view.gap.title : use?.photo ? '画角' : use?.event ? '音の位置' : '場面の見本';
-  const links = button('mark', '', '← 元の印へ<small>' + work.scenes[work.mark.scene] + '</small>') +
-    button('home', '', '作品と仕事の選択へ');
-  const gaps = Object.entries(work.gaps).filter(([, item]) => !job.draft[item.scene].sound);
-  const cue = Object.values(work.gaps).find(item => item.scene === scene);
-  const header = `
-    <header><b>制作机</b><nav aria-label="配置">${['A','B'].map(id =>
-      `<a href="#${id}" ${id === layout ? 'aria-current="page"' : ''}>配置 ${id}</a>`).join('')}</nav>
-      <span role="status">${desk.saved ? '✓ 自動保存済み' : '未保存 ・ 閉じると変更が失われます'}</span></header>
-    ${desk.state.home ? '<h1>作品と仕事を選ぶ</h1>' : ''}
-    <nav aria-label="作品と仕事">${jobs()}
-      ${desk.state.home ? '' : button('reset', '', 'この仕事を最初に戻す')}</nav>`;
-  main.innerHTML = desk.state.home ? header : `${header}
-    <div class="row title"><h1>${work.title} <em>${modes[job.mode]}</em></h1>
-      <span>最後に成功した版（見本）　<b>${job.output ? '新版' : '旧版'}</b>　${job.adopted ? '新版を採用済み' : '採用版なし'}</span></div>
-    ${single ? `<div class="row path">
-      ${list ? button('detail', '', '← ' + (choosing ? view.gap.title + 'の候補' : work.scenes[scene]) + ' に戻る')
-        : button('list', '', '← 場面と不足の一覧へ')}
-      <b>${work.title} › ${list ? '場面と不足' : work.scenes[scene] + ' › ' + place}</b></div>` : ''}
-    <div class="columns">
-      <aside ${single && !list ? 'hidden' : ''}><h2>${job.mode === 'alternate' ? '別案' : '作業案'}の場面</h2>
-        ${Object.entries(work.scenes).map(([id, label], i) =>
-          button('scene', id, `0${i+1}　${label}`, scene === id && ['draft','alternate'].includes(job.mode))).join('')}
-        <h2>作業案の不足　${gaps.length}</h2>
-        ${gaps.map(([id, item]) => button('gap', id,
-          `<strong>◇　${item.title} ・ 未着</strong><small>${work.scenes[item.scene]}　→</small>`, job.mode === 'draft' && job.gap === id)).join('') || '<p>見本上の不足はありません</p>'}
-        ${single ? '' : links}
-      </aside>
-      <section ${list || (single && choosing) ? 'hidden' : ''}><h2>場面の見本</h2>
-        <div class="frame"><small>画 ・ 見本（素材不足）</small><strong>${work.scenes[scene]}</strong>
-          ${use?.photo ? `<small>${use.photo} ・ ${use.crop}</small>` : ''}</div>
-        ${cue ? `<h2>音の位置 ・ 見本</h2><div class="track" data-event="${use.event}">
-          <b>${use.time}</b>　${cue.cue}<br>◇<br>${cue.title} ・ ${use.sound ? cue.choices[use.sound][0] : '未着'}</div>` : ''}
+function render(focusSelector = null) {
+  const filledCount = WORK.scenes.filter(sc => Boolean(sc.assetId)).length;
+  const activeScene = getSceneById(store.state.sceneId);
+  const ratio = (store.state.time / WORK.duration) * 100;
+
+  document.title = `${WORK.title} ｜ 制作画面（試作）`;
+  app.innerHTML = `
+    <header class="top">
+      <div>
+        <p class="kicker">作っている動画</p>
+        <div class="title-row">
+          <h1>${escapeHtml(WORK.title)}</h1>
+          <span class="summary">${escapeHtml(WORK.durationLabel)} ・ ${WORK.scenes.length}場面のうち${filledCount}場面に画が入りました</span>
+        </div>
+      </div>
+      <span class="save-badge ${store.saved ? '' : 'unsaved'}" role="status">${store.saved ? '自動保存済み' : '未保存'}</span>
+    </header>
+    <div class="cols">
+      <section class="panel stage-panel" aria-label="動画の画面">
+        ${renderStage(activeScene)}
+        <div class="play-row">
+          <button type="button" id="play-btn" class="play-btn" data-action="toggle-play" aria-label="${playing ? '一時停止' : '再生'}">${playing ? '❚❚' : '▶'}</button>
+          <span id="current-time" class="time-text">${formatTime(store.state.time)}</span>
+          <input id="scrubber" class="scrubber" type="range" min="0" max="${WORK.duration}" step="0.5" value="${store.state.time}" aria-label="再生位置" style="background:linear-gradient(90deg, #14614f ${ratio}%, #d5dad6 ${ratio}%)">
+          <span class="time-text">${formatTime(WORK.duration)}</span>
+        </div>
+        <div class="meta-line">
+          <span>声：${escapeHtml(WORK.narrationStatus)}</span>
+          <span>いまの場面：${formatTime(activeScene.start)} ${escapeHtml(activeScene.title)}</span>
+        </div>
+        ${renderStrip(activeScene.id)}
       </section>
-      <aside ${list ? 'hidden' : ''}>${controls(view)}</aside>
-    </div>${single ? `<nav class="returns">${links}</nav>` : ''}
-    <small>固定の見本 ・ 実素材は不足。取得、書き出し、画・音の品質は検証外です。</small>`;
-  const destination = document.getElementById(focus);
-  if (destination?.offsetWidth) destination.focus();
-  else if (focus) {
-    const heading = main.querySelector('h1');
-    heading.tabIndex = -1;
-    heading.focus();
-    window.scrollTo(0, 0);
+      <aside class="panel inspector" aria-label="選んでいる場面の操作">
+        ${renderInspector(activeScene)}
+      </aside>
+    </div>
+    ${renderCredits()}
+  `;
+
+  attachImageFallbacks(app);
+
+  const scrubber = document.getElementById('scrubber');
+  if (scrubber) {
+    scrubber.addEventListener('input', () => {
+      const value = Number(scrubber.value);
+      seekTo(value, false);
+    });
+    scrubber.addEventListener('change', () => {
+      const value = Number(scrubber.value);
+      seekTo(value, true);
+    });
+  }
+
+  if (focusSelector) {
+    const target = app.querySelector(focusSelector);
+    if (target) target.focus();
   }
 }
 
-main.addEventListener('click', event => {
-  const target = event.target.closest('button');
-  if (!target) return;
-  const { action, id } = target.dataset;
-  if (action === 'reset' && !confirm(current(desk.state).work.job + 'の保存内容を消して最初に戻しますか？')) return;
-  listing = action === 'list';
-  if (listing || action === 'detail') return render('title');
-  const previous = current(desk.state).job.gap;
-  desk.dispatch(action, id);
-  const moved = main.classList.contains('single') && ['mark', 'home', 'work', 'reset'].includes(action);
-  render(moved ? 'title' : action === 'back' ? 'gap-' + previous : target.id);
+function stopPlayback(persist = true) {
+  playing = false;
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  if (persist) store.save();
+  updatePlayheadUI();
+}
+
+function tick(now) {
+  if (!playing) return;
+  const elapsed = (now - lastFrameAt) / 1000;
+  lastFrameAt = now;
+  const nextTime = store.state.time + elapsed;
+  if (nextTime >= WORK.duration) {
+    store.state.time = WORK.duration;
+    const endScene = findSceneAtTime(store.state.time);
+    const sceneChanged = endScene.id !== store.state.sceneId;
+    store.state.sceneId = endScene.id;
+    stopPlayback(true);
+    if (sceneChanged) render('#play-btn');
+    return;
+  }
+  store.state.time = nextTime;
+  const scene = findSceneAtTime(nextTime);
+  if (scene.id !== store.state.sceneId) {
+    store.state.sceneId = scene.id;
+    store.state.comparing = false;
+    revertedNotice = '';
+    store.save();
+    render('#play-btn');
+  } else {
+    updatePlayheadUI();
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+function startPlayback() {
+  if (store.state.time >= WORK.duration) {
+    store.state.time = 0;
+    store.state.sceneId = findSceneAtTime(0).id;
+  }
+  if (store.state.comparing) {
+    store.state.comparing = false;
+    render('#play-btn');
+  }
+  playing = true;
+  lastFrameAt = performance.now();
+  updatePlayheadUI();
+  rafId = requestAnimationFrame(tick);
+}
+
+function seekTo(seconds, persist = true) {
+  const clamped = Math.max(0, Math.min(WORK.duration, seconds));
+  const scene = findSceneAtTime(clamped);
+  const sceneChanged = scene.id !== store.state.sceneId;
+  store.state.time = clamped;
+  store.state.sceneId = scene.id;
+  if (sceneChanged) {
+    store.state.comparing = false;
+    revertedNotice = '';
+  }
+  if (persist) store.save();
+  if (sceneChanged) {
+    render('#scrubber');
+  } else {
+    updatePlayheadUI();
+  }
+}
+
+app.addEventListener('click', event => {
+  const btn = event.target.closest('button[data-action]');
+  if (!btn) return;
+  const { action } = btn.dataset;
+
+  if (action === 'toggle-play') {
+    if (playing) stopPlayback(true);
+    else startPlayback();
+    return;
+  }
+
+  if (action === 'select-scene') {
+    const targetScene = getSceneById(btn.dataset.sceneId);
+    store.state.time = targetScene.start;
+    store.state.sceneId = targetScene.id;
+    store.state.comparing = false;
+    revertedNotice = '';
+    store.save();
+    render(`[data-action="select-scene"][data-scene-id="${targetScene.id}"]`);
+    return;
+  }
+
+  if (action === 'swap-crop') {
+    const scene = getSceneById(store.state.sceneId);
+    const fromCrop = getActiveCropId(scene);
+    const toCrop = btn.dataset.cropId;
+    if (!scene.assetId || !toCrop || !ASSETS[scene.assetId].crops[toCrop]) return;
+    store.state.crops[scene.id] = toCrop;
+    store.state.lastChange = { sceneId: scene.id, from: fromCrop, to: toCrop };
+    store.state.comparing = false;
+    revertedNotice = '';
+    store.save();
+    render('[data-action="toggle-compare"]');
+    return;
+  }
+
+  if (action === 'toggle-compare') {
+    if (!store.state.lastChange) return;
+    store.state.comparing = !store.state.comparing;
+    store.save();
+    render('[data-action="toggle-compare"]');
+    return;
+  }
+
+  if (action === 'revert-crop') {
+    const change = store.state.lastChange;
+    if (!change) return;
+    const scene = getSceneById(change.sceneId);
+    const fromName = ASSETS[scene.assetId].crops[change.from].name;
+    store.state.crops[change.sceneId] = change.from;
+    store.state.lastChange = null;
+    store.state.comparing = false;
+    revertedNotice = `元の画（${fromName}）に戻しました`;
+    store.save();
+    render('[data-action="swap-crop"]');
+  }
 });
-window.addEventListener('hashchange', () => {
-  listing = false;
-  render('title');
+
+window.addEventListener('beforeunload', () => {
+  store.save();
 });
+
 render();

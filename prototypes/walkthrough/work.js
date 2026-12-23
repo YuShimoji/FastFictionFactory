@@ -1,178 +1,263 @@
-// 票09の操作用見本。候補は探す音の違いだけを表し、素材の存在や採用を示さない。
-const works = {
-  gloves: {
-    title: '手袋を買いに', job: '硬貨音の取得', mark: { scene: 'shop', note: '音が未着。語りと動作のつながりを確認', target: 'shop' },
-    original: { shop: { event: 'strike', time: '3:20', sound: null } },
-    timings: { strike: '3:35' },
-    scenes: {
-      mother: '母から硬貨を受け取る',
-      shop: '店主が硬貨を確かめる'
-    },
-    gaps: {
-      coin: {
-        title: '硬貨音', scene: 'shop', cue: '店主が硬貨を打ち合わせる',
-        choices: {
-          single: ['一度だけ鳴る', '短い打音で動作を示す'],
-          pair: ['二度続けて鳴る', '二枚の硬貨が触れる音を重ねる']
-        }
+// 試作用の作品データ。処理側（desk.js）は作品名・尺・ファイル名で分岐しない。
+const MATERIAL_BASE = 'file:///D:/AI-Runs/FastFictionFactory/materials/';
+
+const ASSETS = {
+  night: {
+    id: 'night',
+    file: 'Niigata-Snowy_mountain_and_spring_Milky_Way_-_Flickr_-_Japanese_beauty.jpg',
+    url: MATERIAL_BASE + 'Niigata-Snowy_mountain_and_spring_Milky_Way_-_Flickr_-_Japanese_beauty.jpg',
+    label: '新潟の天の川',
+    author: 'Koichi Hayakawa',
+    license: 'CC BY-SA 2.0',
+    defaultCrop: 'wide',
+    crops: {
+      wide: {
+        id: 'wide',
+        name: '全体',
+        objectPosition: '50% 50%',
+        transformOrigin: '50% 50%',
+        scale: 1
       }
     }
   },
-  stars: {
-    title: '双子の星', job: '泉の画角', mark: { scene: 'end', note: '初出と同じ泉だと分かるか', target: 'first' },
-    original: {
-      first: { photo: '泉の写真', crop: '全景' },
-      end: { photo: '泉の写真', crop: '全景' }
-    },
-    scenes: { first: '泉で傷を洗う（初出）', end: '泉へ戻る（終盤）' },
-    gaps: {}
+  stream: {
+    id: 'stream',
+    file: 'Stream_with_pebbles.jpg',
+    url: MATERIAL_BASE + 'Stream_with_pebbles.jpg',
+    label: '小石の流れ',
+    author: 'Alexthomascv',
+    license: 'CC BY-SA 4.0',
+    defaultCrop: 'wide',
+    crops: {
+      wide: {
+        id: 'wide',
+        name: '全体',
+        actionLabel: '全体の画に替える',
+        description: '渓流の全体が見えています。',
+        objectPosition: '50% 60%',
+        transformOrigin: '50% 60%',
+        scale: 1
+      },
+      near: {
+        id: 'near',
+        name: '寄り',
+        actionLabel: '寄った画に替える',
+        description: '水面に寄った画が見えています。',
+        objectPosition: '50% 100%',
+        transformOrigin: '62% 96%',
+        scale: 1.9
+      }
+    }
+  },
+  dusk: {
+    id: 'dusk',
+    file: 'Sunset_from_Mount_Yakushi.jpg',
+    url: MATERIAL_BASE + 'Sunset_from_Mount_Yakushi.jpg',
+    label: '薬師岳からの夕景',
+    author: 'Alpsdake',
+    license: 'CC BY-SA 4.0',
+    defaultCrop: 'wide',
+    crops: {
+      wide: {
+        id: 'wide',
+        name: '全体',
+        objectPosition: '50% 50%',
+        transformOrigin: '50% 50%',
+        scale: 1
+      }
+    }
   }
 };
 
-const storageKey = 'fff.walkthrough.v1';
-function initialState() {
-  const jobs = {};
-  for (const [id, work] of Object.entries(works)) {
-    jobs[id] = { scene: Object.keys(work.scenes)[0], gap: null, comparisons: {} };
-  }
-  return { active: Object.keys(works)[0], jobs };
-}
-
-function prepareJobs(state) {
-  for (const [id, job] of Object.entries(state.jobs)) {
-    // FF-003の保存済み候補・並び・失敗回数を維持する。
-    job.draft ??= structuredClone(works[id].original);
-    job.mode ??= 'draft';
-  }
-}
-
-function current(state) {
-  const work = works[state.active];
-  const job = state.jobs[state.active];
-  const gap = work.gaps[job.gap];
-  const comparison = job.comparisons[job.gap];
-  const order = gap ? Object.keys(gap.choices) : [];
-  if (comparison?.reverse) order.reverse();
-  const { mode } = job;
-  const content = mode === 'old' || mode === 'mark' ? work.original
-    : mode === 'new' ? job.output : mode === 'alternate' ? job.alternate : job.draft;
-  let scene = mode === 'alternate' ? job.alternateScene : job.scene;
-  if (mode === 'mark') scene = work.mark.scene;
-  if (mode === 'old' || mode === 'new') {
-    const event = work.original[work.mark.scene].event;
-    scene = Object.keys(content).find(key => content[key].event === event);
-  }
-  return { work, job, gap, comparison, order, content, scene, use: content[scene] };
-}
-
-function act(state, action, id) {
-  const { work, job, gap, comparison, scene } = current(state);
-  switch (action) {
-    case 'reset':
-      state.jobs[state.active] = initialState().jobs[state.active];
-      prepareJobs(state);
-      break;
-    case 'home':
-      state.home = true;
-      break;
-    case 'mark':
-    case 'old':
-    case 'new':
-    case 'draft':
-      job.mode = action;
-      break;
-    case 'edit': {
-      const target = Object.keys(work.gaps).find(key => work.gaps[key].scene === work.mark.target);
-      return target && !job.draft[work.mark.target].sound
-        ? act(state, 'gap', target) : act(state, 'scene', work.mark.target);
+const WORK = {
+  id: 'stars-b1-trial',
+  title: '双子の星',
+  duration: 600,
+  durationLabel: '約10分',
+  initialTime: 84,
+  narrationStatus: '録音がまだありません',
+  sampleNotice: '試作用の見本です。画は D:/AI-Runs/FastFictionFactory/materials/ の現物から読み込み、git には含めていません。',
+  adoptionNote: '作品としての採用は、序盤が渓流の全体、終盤が流れる水の動画です。試作では同じ写真の別場面が変わらないことを確かめるため、終盤にも渓流の写真を使っています。',
+  scenes: [
+    {
+      id: 'night-duo',
+      start: 0,
+      end: 70,
+      title: '夜空の二人',
+      stripLabel: '夜空の二人',
+      assetId: 'night',
+      initialCrop: 'wide',
+      cropOptions: null,
+      summary: '天の川の写真が入っています。',
+      note: '横1920pxのため、これ以上寄る余地はありません。'
+    },
+    {
+      id: 'spring-wash',
+      start: 70,
+      end: 240,
+      title: '泉で傷を洗う',
+      stripLabel: '泉で傷を洗う',
+      assetId: 'stream',
+      initialCrop: 'wide',
+      cropOptions: ['wide', 'near'],
+      summary: 'いまは渓流の全体が見えています。水面に寄った画にも替えられます。',
+      note: null
+    },
+    {
+      id: 'dusk-road',
+      start: 240,
+      end: 430,
+      title: '日が暮れる道',
+      stripLabel: '日が暮れる道',
+      assetId: 'dusk',
+      initialCrop: 'wide',
+      cropOptions: null,
+      summary: '山の夕景の写真が入っています。',
+      note: null
+    },
+    {
+      id: 'collapse-rescue',
+      start: 430,
+      end: 515,
+      title: '倒れる・迎え',
+      stripLabel: '倒れる',
+      assetId: null,
+      initialCrop: null,
+      cropOptions: null,
+      summary: 'この場面の画はまだありません。',
+      note: '不足：実素材が未取得です。'
+    },
+    {
+      id: 'spring-return',
+      start: 515,
+      end: 600,
+      title: '泉へ戻る・帰還',
+      stripLabel: '泉へ戻る',
+      assetId: 'stream',
+      initialCrop: 'wide',
+      cropOptions: null,
+      summary: '試作では、序盤と同じ渓流の写真を使っています。',
+      note: '作品としての採用は「流れる水の動画」です。'
     }
-    case 'alternate':
-      job.alternate ??= structuredClone(work.original);
-      job.mode = 'alternate';
-      job.alternateScene ??= work.mark.target;
-      break;
-    case 'crop':
-      (job.mode === 'alternate' ? job.alternate : job.draft)[scene].crop = id;
-      break;
-    case 'apply':
-      if (gap.choices[comparison.selected]) {
-        const use = job.draft[gap.scene];
-        use.sound = comparison.selected;
-        use.time = work.timings[use.event];
-        job.gap = null;
-      }
-      break;
-    case 'export':
-      job.output = structuredClone(job.draft);
-      delete job.adopted; // 採用は書き出した中身ごとに決める。
-      break;
-    case 'adopt':
-      job.adopted = true;
-      break;
-    case 'work':
-      state.home = false;
-      state.active = id;
-      break;
-    case 'scene':
-      if (job.mode === 'alternate') {
-        job.alternateScene = id;
-        break;
-      }
-      job.mode = 'draft';
-      job.scene = id;
-      job.gap = null;
-      break;
-    case 'gap':
-      job.mode = 'draft';
-      job.scene = work.gaps[id].scene;
-      job.gap = id;
-      job.comparisons[id] ??= { selected: null, reverse: false, failures: {} };
-      break;
-    case 'back':
-      job.gap = null;
-      break;
-    case 'sort':
-      comparison.reverse = !comparison.reverse;
-      break;
-    case 'select':
-      if (gap.choices[id]) comparison.selected = id;
-      break;
-    case 'get':
-      // 票09で仮定する失敗応答。順番でなく使用箇所と候補IDに紐付ける。
-      if (comparison.selected) {
-        const failures = comparison.failures;
-        failures[comparison.selected] = (failures[comparison.selected] || 0) + 1;
-      }
-      break;
-  }
+  ]
+};
+
+const STORAGE_KEY = 'fff.walkthrough.v2';
+
+function formatTime(seconds) {
+  const clamped = Math.max(0, Math.min(WORK.duration, Math.floor(seconds)));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function openDesk() {
+function findSceneAtTime(time) {
+  const clamped = Math.max(0, Math.min(WORK.duration, time));
+  for (let i = WORK.scenes.length - 1; i >= 0; i--) {
+    const sc = WORK.scenes[i];
+    if (clamped >= sc.start) return sc;
+  }
+  return WORK.scenes[0];
+}
+
+function getSceneById(sceneId) {
+  return WORK.scenes.find(sc => sc.id === sceneId) || WORK.scenes[0];
+}
+
+function getOtherScenesSharingAsset(scene) {
+  if (!scene.assetId) return [];
+  return WORK.scenes.filter(sc => sc.id !== scene.id && sc.assetId === scene.assetId);
+}
+
+function initialState() {
+  const crops = {};
+  for (const sc of WORK.scenes) {
+    if (sc.assetId && sc.initialCrop) crops[sc.id] = sc.initialCrop;
+  }
+  const startScene = findSceneAtTime(WORK.initialTime);
+  return {
+    workId: WORK.id,
+    time: WORK.initialTime,
+    sceneId: startScene.id,
+    crops,
+    lastChange: null,
+    comparing: false
+  };
+}
+
+function normalizeState(raw) {
+  const base = initialState();
+  if (!raw || typeof raw !== 'object' || raw.workId !== WORK.id) return base;
+  const next = { ...base };
+  if (typeof raw.time === 'number' && Number.isFinite(raw.time)) {
+    next.time = Math.max(0, Math.min(WORK.duration, raw.time));
+  }
+  const validScene = WORK.scenes.find(sc => sc.id === raw.sceneId);
+  next.sceneId = validScene ? validScene.id : findSceneAtTime(next.time).id;
+  if (raw.crops && typeof raw.crops === 'object') {
+    for (const sc of WORK.scenes) {
+      if (!sc.assetId) continue;
+      const asset = ASSETS[sc.assetId];
+      const candidate = raw.crops[sc.id];
+      if (candidate && asset?.crops[candidate]) {
+        next.crops[sc.id] = candidate;
+      }
+    }
+  }
+  if (
+    raw.lastChange &&
+    typeof raw.lastChange === 'object' &&
+    typeof raw.lastChange.sceneId === 'string'
+  ) {
+    const chScene = WORK.scenes.find(sc => sc.id === raw.lastChange.sceneId);
+    const chAsset = chScene?.assetId ? ASSETS[chScene.assetId] : null;
+    if (
+      chScene &&
+      chAsset &&
+      chAsset.crops[raw.lastChange.from] &&
+      chAsset.crops[raw.lastChange.to] &&
+      next.crops[chScene.id] === raw.lastChange.to &&
+      raw.lastChange.from !== raw.lastChange.to
+    ) {
+      next.lastChange = {
+        sceneId: chScene.id,
+        from: raw.lastChange.from,
+        to: raw.lastChange.to
+      };
+      next.comparing = Boolean(raw.comparing);
+    }
+  }
+  return next;
+}
+
+function openWalkthroughStore() {
   let state = initialState();
   let saved = false;
   try {
-    const previous = localStorage.getItem(storageKey);
-    if (previous) state = JSON.parse(previous);
-    saved = !!previous;
+    const text = localStorage.getItem(STORAGE_KEY);
+    if (text) {
+      state = normalizeState(JSON.parse(text));
+      saved = true;
+    }
   } catch {
-    // 保存できない環境でもこの画面内での操作は続けられる。
+    state = initialState();
+    saved = false;
   }
+
   function save() {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       saved = true;
     } catch {
       saved = false;
     }
   }
-  prepareJobs(state);
+
   if (!saved) save();
+
   return {
     state,
     get saved() { return saved; },
-    dispatch(action, id) {
-      act(state, action, id);
-      save();
-    }
+    save
   };
 }
