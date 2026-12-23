@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH and Edge installed. Optional argument: screenshot directory.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -100,4 +101,271 @@ test("通常起動 → 新規・切替 → 終了 → 作品ごとに版と場�
     await back();
   }
   assert.equal(readFileSync(broken, "utf8"), "{");
+});
+
+test("FF-015: 人声未着のまま編集・原典範囲・並替・省略・単一箇所割当・不足往復・プレビュー", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "fff-studio-ff015-"));
+  const library = join(cwd, "projects");
+  const fixtures = mkdtempSync(join(tmpdir(), "fff-fixtures-"));
+  const shots = process.argv[2] || cwd;
+  mkdirSync(shots, { recursive: true });
+
+  // Generate minimal real raster & audio fixtures into OS temp (never committed).
+  const bluePng = join(fixtures, "blue.png");
+  const redPng = join(fixtures, "red.png");
+  const fxWav = join(fixtures, "fx.wav");
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=#2a6f97:s=320x180:d=1", "-frames:v", "1", bluePng], { stdio: "ignore" });
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=#b53d2e:s=320x180:d=1", "-frames:v", "1", redPng], { stdio: "ignore" });
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "48000", "-ac", "1", fxWav], { stdio: "ignore" });
+
+  let server, browser, page;
+  const consoleErrors = [];
+  const pageErrors = [];
+  const httpErrors = [];
+  async function start() {
+    server = spawn(process.execPath, [studio], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+    const [url] = await once(server.stdout, "data");
+    browser = await chromium.launch({ channel: "msedge" });
+    page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", err => pageErrors.push(err.message));
+    page.on("response", res => {
+      if (res.status() >= 400) httpErrors.push(`${res.status()} ${res.url()}`);
+    });
+    page.on("console", msg => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.goto(url.toString().trim());
+  }
+  async function stop() {
+    await browser?.close();
+    if (server?.exitCode === null && server.signalCode === null) {
+      const exited = once(server, "exit");
+      server.kill();
+      await exited;
+    }
+  }
+  t.after(stop);
+
+  const readOnlyProject = () => {
+    const [file] = readdirSync(library).filter(f => f.endsWith(".json"));
+    return loadProject(join(library, file));
+  };
+
+  await start();
+  // 1. Create project without source text (原典なし)
+  await page.getByText("＋ 新規作品").click();
+  await page.getByLabel("作品名").fill("泉の試作検証");
+  await page.getByText("作成して開く").click();
+  assert.equal(await page.locator("h1").innerText(), "場面一覧");
+
+  // 2. Add Scene A without source text
+  await page.getByText("＋ 場面を追加（原典なしでも可）").click();
+  await page.getByLabel("場面名").fill("冒頭");
+  await page.getByLabel("最初の出来事の文（任意）").fill("夜明け前の静かな水辺");
+  await page.getByLabel("仮尺 (ms、任意)").fill("2000");
+  await page.getByRole("button", { name: "場面を追加" }).click();
+  assert.equal(await page.locator("h1").innerText(), "冒頭");
+
+  // Add missing narration slot (人声が未着)
+  await page.getByText("＋ 使用箇所を追加（不足・素材割当）").click();
+  await page.locator('.event-card form select[name="role"]').last().selectOption("narration");
+  await page.locator('.event-card form select[name="mode"]').last().selectOption("missing");
+  await page.locator('.event-card form input[name="missing"]').last().fill("人声が未着");
+  await page.locator('.event-card form input[name="durationMs"]').last().fill("2000");
+  await page.getByRole("button", { name: "使用箇所を追加" }).click();
+  await page.locator(".issues-bar").getByText("人声が未着").waitFor();
+
+  // Add two picture slots in Scene A (initially missing), then assign blue.png to both and red.png+crop to ONLY use 1
+  for (const label of ["画枠1", "画枠2"]) {
+    await page.getByText("＋ 使用箇所を追加（不足・素材割当）").click();
+    const form = page.locator('.event-card form').filter({ has: page.getByRole("button", { name: "使用箇所を追加" }) });
+    await form.locator('select[name="role"]').selectOption("picture");
+    await form.locator('select[name="mode"]').selectOption("missing");
+    await form.locator('input[name="missing"]').fill(label);
+    await form.getByRole("button", { name: "使用箇所を追加" }).click();
+  }
+  let p = readOnlyProject();
+  const [pic1Id, pic2Id] = p.draft.scenes[0].uses.filter(u => u.role === "picture").map(u => u.id);
+  const missingNarrId = p.draft.scenes[0].uses.find(u => u.role === "narration").id;
+
+  // Import blue.png into pic1
+  const pic1Card = page.locator(`#use-${pic1Id}`);
+  if (!(await pic1Card.locator("details").first().evaluate(d => d.open))) {
+    await pic1Card.locator("details > summary").first().click();
+  }
+  await pic1Card.locator("details.boxed > summary").click();
+  await pic1Card.locator('input[type="file"]').setInputFiles(bluePng);
+  await pic1Card.locator('[data-import-form] input[name="source"]').fill("青い画");
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/import") && r.ok()),
+    pic1Card.getByRole("button", { name: "取り込んで割り当て" }).click(),
+  ]);
+  await page.waitForLoadState("networkidle");
+  await page.locator(`#use-${pic1Id}`).getByText("青い画", { exact: true }).waitFor();
+
+  // Assign the same blue.png asset to pic2 (existing dropdown)
+  p = readOnlyProject();
+  const blueAssetId = p.draft.scenes[0].uses.find(u => u.id === pic1Id).assetVersionId;
+  const pic2Card = page.locator(`#use-${pic2Id}`);
+  await pic2Card.locator("details > summary").first().click();
+  await pic2Card.locator('select[name="mode"]').selectOption("asset");
+  await pic2Card.locator('select[name="assetVersionId"]').selectOption(blueAssetId);
+  await pic2Card.getByRole("button", { name: "この一箇所に適用" }).click();
+  await page.locator(`#use-${pic2Id}`).getByText("青い画", { exact: true }).waitFor();
+
+  // Replace ONLY pic1 with red.png + crop
+  const pic1Card2 = page.locator(`#use-${pic1Id}`);
+  if (!(await pic1Card2.locator("details").first().evaluate(d => d.open))) {
+    await pic1Card2.locator("details > summary").first().click();
+  }
+  await pic1Card2.locator("details.boxed > summary").click();
+  await pic1Card2.locator('input[type="file"]').setInputFiles(redPng);
+  await pic1Card2.locator('[data-import-form] input[name="source"]').fill("赤い画");
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/import") && r.ok()),
+    pic1Card2.getByRole("button", { name: "取り込んで割り当て" }).click(),
+  ]);
+  await page.waitForLoadState("networkidle");
+  await page.locator(`#use-${pic1Id}`).getByText("赤い画", { exact: true }).waitFor();
+  const pic1Card3 = page.locator(`#use-${pic1Id}`);
+  if (!(await pic1Card3.locator("details").first().evaluate(d => d.open))) {
+    await pic1Card3.locator("details > summary").first().click();
+  }
+  await pic1Card3.locator('input[name="cropX"]').fill("20");
+  await pic1Card3.locator('input[name="cropY"]').fill("10");
+  await pic1Card3.locator('input[name="cropWidth"]').fill("160");
+  await pic1Card3.locator('input[name="cropHeight"]').fill("90");
+  await pic1Card3.getByRole("button", { name: "この一箇所に適用" }).click();
+
+  // Verify single-use isolation: pic1 changed to red+crop, pic2 stayed blue without crop!
+  p = readOnlyProject();
+  const u1 = p.draft.scenes[0].uses.find(u => u.id === pic1Id);
+  const u2 = p.draft.scenes[0].uses.find(u => u.id === pic2Id);
+  assert.notEqual(u1.assetVersionId, blueAssetId);
+  assert.deepEqual(u1.crop, { x: 20, y: 10, width: 160, height: 90 });
+  assert.equal(u2.assetVersionId, blueAssetId);
+  assert.equal(u2.crop, undefined);
+
+  // 3. Add source text & create Scene B from selected range
+  await page.getByText("原典（範囲を選んで場面にする・任意）").click();
+  await page.getByText("原典を設定・変更する").click();
+  await page.getByLabel("原典の名前（任意）").fill("泉のメモ");
+  await page.getByLabel("本文を貼り付け").fill("山道を進むと、光る泉があった。二人はしばらく水面を見た。");
+  await page.getByRole("button", { name: "原典として設定" }).click();
+
+  await page.getByText("原典（範囲を選んで場面にする・任意）").click();
+  await page.getByLabel("開始文字位置").fill("7");
+  await page.getByLabel("終了文字位置").fill("16");
+  await page.locator('form:has(button:has-text("選んだ範囲を場面にする")) input[name="title"]').fill("泉の発見");
+  await page.getByRole("button", { name: "選んだ範囲を場面にする" }).click();
+  assert.equal(await page.locator("h1").innerText(), "泉の発見");
+
+  p = readOnlyProject();
+  const sceneB = p.draft.scenes.find(s => s.title === "泉の発見");
+  assert.equal(sceneB.events[0].text, "光る泉があった。二");
+  assert.deepEqual(sceneB.events[0].sourceRange, { start: 7, end: 16 });
+
+  // Edit Scene B event text & set placeholder duration while narration in Scene A is STILL missing
+  await page.getByText("出来事の文・仮尺・間を編集").click();
+  const evForm = page.locator('.event-card form:has(button:has-text("出来事を更新"))');
+  await evForm.locator('textarea[name="text"]').fill("光る泉があった。");
+  await evForm.locator('input[name="durationMs"]').fill("2500");
+  await evForm.getByRole("button", { name: "出来事を更新" }).click();
+  await page.locator(".event-card p").filter({ hasText: "光る泉があった。" }).waitFor();
+
+  // Add effect audio (fx.wav) to Scene B so we can test Solo & Mix playback
+  await page.getByText("＋ 使用箇所を追加（不足・素材割当）").click();
+  const addUseB = page.locator('.event-card form:has(button:has-text("使用箇所を追加"))');
+  await addUseB.locator('select[name="role"]').selectOption("effect");
+  await addUseB.locator('select[name="mode"]').selectOption("missing");
+  await addUseB.locator('input[name="missing"]').fill("水音未着");
+  await addUseB.getByRole("button", { name: "使用箇所を追加" }).click();
+  p = readOnlyProject();
+  const fxUseId = p.draft.scenes.find(s => s.title === "泉の発見").uses[0].id;
+  const fxCard = page.locator(`#use-${fxUseId}`);
+  if (!(await fxCard.locator("details").first().evaluate(d => d.open))) {
+    await fxCard.locator("details > summary").first().click();
+  }
+  await fxCard.locator("details.boxed > summary").click();
+  await fxCard.locator('input[type="file"]').setInputFiles(fxWav);
+  await fxCard.locator('[data-import-form] input[name="source"]').fill("効果音サンプル");
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/import") && r.ok()),
+    fxCard.getByRole("button", { name: "取り込んで割り当て" }).click(),
+  ]);
+  await page.waitForLoadState("networkidle");
+  await page.locator(".audio-panel").getByText("効果音サンプル", { exact: true }).waitFor();
+
+  // 4. Reorder Scene B before Scene A, add Scene C and omit it
+  await page.getByRole("button", { name: "泉の発見 を前へ" }).click();
+  p = readOnlyProject();
+  assert.deepEqual(p.draft.scenes.map(s => s.title), ["泉の発見", "冒頭"]);
+  assert.equal(p.draft.scenes[0].id, sceneB.id);
+
+  await page.getByText("＋ 場面を追加（原典なしでも可）").click();
+  await page.locator('form:has(button:has-text("場面を追加")) input[name="title"]').fill("省く場面");
+  await page.getByRole("button", { name: "場面を追加" }).click();
+  assert.equal(await page.locator("h1").innerText(), "省く場面");
+  await page.locator('[data-scene-card]').filter({ hasText: "省く場面" }).getByRole("button", { name: "省略" }).click();
+  await page.locator('[data-scene-card]').filter({ hasText: "省く場面" }).getByText("省略", { exact: true }).waitFor();
+
+  // Navigate to Scene B
+  await page.locator('[data-scene-card]').filter({ hasText: "泉の発見" }).getByRole("button", { name: "泉の発見", exact: true }).click();
+  assert.equal(await page.locator("h1").innerText(), "泉の発見");
+
+  // 5. Add a fixed start conflict on Scene A so 要確認 shows 不足・仮尺・衝突 together
+  await page.locator('[data-scene-card]').filter({ hasText: "冒頭" }).getByRole("button", { name: "冒頭", exact: true }).click();
+  await page.getByText("場面名・開始固定・省略を編集").click();
+  await page.locator('form:has(button:has-text("場面を更新")) input[name="fixedStartMs"]').fill("100");
+  await page.getByRole("button", { name: "場面を更新" }).click();
+  await page.locator(".issues-bar .badge-conflict").first().waitFor();
+  await page.locator(".issues-bar .badge-missing").first().waitFor();
+  await page.locator(".issues-bar .badge-placeholder").first().waitFor();
+
+  // 6. Jump from Scene B -> missing narration in Scene A -> click ← 元の場所へ戻る -> back to Scene B!
+  await page.locator('[data-scene-card]').filter({ hasText: "泉の発見" }).getByRole("button", { name: "泉の発見", exact: true }).click();
+  assert.equal(await page.locator("h1").innerText(), "泉の発見");
+  await page.locator(".issue-item").filter({ hasText: "人声が未着" }).getByRole("button", { name: "該当箇所へ" }).click();
+  assert.equal(await page.locator("h1").innerText(), "冒頭");
+  await page.locator(`#use-${missingNarrId}.is-focused`).waitFor();
+  await page.locator(".return-bar").getByRole("button", { name: "← 元の場所へ戻る" }).click();
+  assert.equal(await page.locator("h1").innerText(), "泉の発見");
+
+  // 7. Audio solo/mix & subtitle position preview (with missing narration still present!)
+  const soloBtn = page.locator(`[data-solo-use="${fxUseId}"]`);
+  await soloBtn.click();
+  await page.locator(`[data-audio-row="${fxUseId}"].is-playing`).waitFor();
+  assert.equal(await soloBtn.innerText(), "■ 停止");
+  await soloBtn.click();
+
+  await page.locator("#subtitle-position").selectOption("top");
+  assert.ok(await page.locator("#preview-subtitle").evaluate(el => el.classList.contains("sub-top")));
+  assert.equal(await page.locator("#preview-subtitle-text").innerText(), "光る泉があった。");
+
+  await page.locator("#preview-play").click();
+  await page.waitForTimeout(350);
+  await page.locator("#preview-play").click();
+  assert.ok(Number(await page.locator("#preview-scrubber").inputValue()) > 0);
+
+  // Move scrubber to Scene A's interval to confirm cropped image renders
+  await page.locator("#preview-scrubber").fill("250");
+  await page.locator("#preview-scrubber").dispatchEvent("input");
+  assert.ok(await page.locator("#preview-visual img").count() === 1);
+
+  // 8. Responsive overflow & screenshots at 1280 and 375
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(100);
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    assert.ok(overflow.scrollWidth <= overflow.innerWidth, `overflow at ${width}: ${JSON.stringify(overflow)}`);
+    await page.screenshot({ path: join(shots, `ff015-${width}.png`), fullPage: true });
+  }
+
+  assert.deepEqual(httpErrors, []);
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(consoleErrors, []);
 });

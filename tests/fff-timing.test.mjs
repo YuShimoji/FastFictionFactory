@@ -121,3 +121,19 @@ test("fixed revision retains both kinds of lock and a dangling cue for repair", 
   assert.equal(repaired.durationMs, 1600);
   assert.deepEqual(interval(repaired, "sound"), [100, 600]);
 });
+
+test("omitted scene is skipped from timing, missing and conflicts", () => {
+  const a = scene("a", 2000);
+  const b = scene("b", 1500);
+  b.omitted = true;
+  b.fixedStartMs = 100;
+  b.uses.push(use("missing-in-b", "b", "narration", { assetVersionId: null, missing: "未着" }));
+  const c = scene("c", 1000);
+  const result = calculateTiming({ scenes: [a, b, c] });
+  assert.deepEqual(result.scenes.map(s => [s.sceneId, s.startMs, s.endMs]), [
+    ["a", 0, 2000],
+    ["c", 2000, 3000],
+  ]);
+  assert.deepEqual(result.conflicts, []);
+  assert.deepEqual(result.missing, []);
+});

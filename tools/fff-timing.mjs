@@ -7,8 +7,9 @@ const lengthMs = use => use.outMs === undefined ? use.durationMs : use.outMs - u
 export function calculateTiming(edit) {
   const scenes = [], placements = [], conflicts = [], unspecified = [], missing = [];
   const events = new Map();
+  const activeScenes = edit.scenes.filter(scene => !scene.omitted);
   let cursor = 0, durationMs = 0;
-  for (const scene of edit.scenes) {
+  for (const scene of activeScenes) {
     const startMs = scene.fixedStartMs ?? cursor;
     if (startMs < cursor) {
       conflicts.push({ sceneId: scene.id, startMs, endMs: cursor, overrunMs: cursor - startMs });
@@ -30,7 +31,7 @@ export function calculateTiming(edit) {
   }
 
   // Resolve after all events so references also survive moves across scenes.
-  for (const [i, scene] of edit.scenes.entries()) {
+  for (const [i, scene] of activeScenes.entries()) {
     const cuts = [];
     for (const use of scene.uses) {
       const useId = use.id;

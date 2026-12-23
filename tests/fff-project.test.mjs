@@ -124,3 +124,22 @@ for (const method of ["writeFileSync", "fsyncSync", "renameSync"]) {
     assert.deepEqual(loadProject(path), p);
   });
 }
+
+test("scene.omitted と event.sourceRange を検証して保存・読込できる", () => {
+  const path = file();
+  const p = example(true, true);
+  p.draft.scenes[0].omitted = true;
+  p.draft.scenes[0].events[0].sourceRange = { start: 0, end: 4 };
+  saveProject(path, p);
+  assert.deepEqual(loadProject(path), p);
+
+  const badOmit = structuredClone(p);
+  badOmit.draft.scenes[0].omitted = "yes";
+  fs.writeFileSync(path, JSON.stringify(badOmit));
+  assert.throws(() => loadProject(path), /scene\.omitted/);
+
+  const badRange = structuredClone(p);
+  badRange.draft.scenes[0].events[0].sourceRange = { start: 5, end: 2 };
+  fs.writeFileSync(path, JSON.stringify(badRange));
+  assert.throws(() => loadProject(path), /sourceRange/);
+});

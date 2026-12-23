@@ -521,6 +521,7 @@ export async function exportRevision(project, revisionId, options = {}) {
   const placements = [];
 
   for (const scene of revision.edit.scenes) {
+    if (scene.omitted) continue;
     for (const use of scene.uses) {
       if (use.assetVersionId === null) {
         excluded.push({

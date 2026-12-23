@@ -48,14 +48,21 @@ function validateEdit(edit, assets) {
   const uses = new Map();
   index(edit.scenes, "scenes");
   for (const scene of edit.scenes) {
-    fields(scene, ["id", "title", "events", "uses", "fixedStartMs"], "scene");
+    fields(scene, ["id", "title", "events", "uses", "fixedStartMs", "omitted"], "scene");
     milliseconds(scene, "fixedStartMs");
+    if ("omitted" in scene) check(typeof scene.omitted === "boolean", "scene.omitted");
     text(scene.title, "scene.title");
     index(scene.events, "events", events);
     for (const event of scene.events) {
-      fields(event, ["id", "text", "durationMs", "fixedPauseMs"], "event");
+      fields(event, ["id", "text", "durationMs", "fixedPauseMs", "sourceRange"], "event");
       milliseconds(event, "durationMs", 1);
       milliseconds(event, "fixedPauseMs");
+      if ("sourceRange" in event) {
+        const range = event.sourceRange;
+        fields(range, ["start", "end"], "event.sourceRange");
+        check(Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) &&
+          range.start >= 0 && range.end > range.start, "event.sourceRange");
+      }
       text(event.text, "event.text");
     }
     index(scene.uses, "uses", uses);
