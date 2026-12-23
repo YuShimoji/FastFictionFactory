@@ -6,5 +6,6 @@
  "quality_boards": [],
  "junit": [],
  "questions_since": "2026-12-23T00:00:00Z",
- "audit_since": "2026-12-23T00:00:00Z"
+ "audit_since": "2026-12-23T00:00:00Z",
+ "quality_prefix": "FFQ"
 }
