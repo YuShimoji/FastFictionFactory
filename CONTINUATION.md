@@ -24,11 +24,12 @@
 | 段 | カード | 2026-12-23 の状態 |
 |---|---|---|
 | 設計を終える | FF-002〜007、FF-028 | 操作試作は本人の操作で不合格（何をする画面か分からない）。ラフは案1「動画が主役」に決まり、二段に分けて作り直す（FF-030〜033）。その後に開発順の選択（FF-007） |
-| 一本を書き出して再開できる | FF-008〜018 | 『双子の星』B1 の画・音は採否が決まった（`board/out/FF-008.md`）。語りの声・短縮台本・「倒れる・迎え」の画が不足（FF-034〜036）。保存は `tools/fff-project.mjs`、持込・再接続は `tools/fff-assets.mjs`、時間配分は `tools/fff-timing.mjs`、書き出しは `tools/fff-export.mjs`（FF-013）。次は画面（FF-014） |
+| 一本を書き出して再開できる | FF-008〜018 | 『双子の星』B1 の画・音は採否が決まった（`board/out/FF-008.md`）。語りの声・短縮台本・「倒れる・迎え」の画が不足（FF-034〜036）。保存は `tools/fff-project.mjs`、持込・再接続は `tools/fff-assets.mjs`、時間配分は `tools/fff-timing.mjs`、書き出しは `tools/fff-export.mjs`（FF-013）。作品別に前回の版と場面を再開できる（FF-014）。次は場面編集（FF-015） |
 | 試写から一箇所直す | FF-019〜023 | 未着手 |
 | 別題材で再現する | FF-024〜027 | 未着手 |
 
 カードごとの最新の状態は `board/cards/` が正本で、ここへは写さない。取り方は [board/README.md](board/README.md)。
+製品はルートで `node tools/fff-studio.mjs` を実行し、表示されたローカル URL を開く。保存先は `projects/`。Edge と Playwright を使う再開試験は `node tests/fff-studio.e2e.mjs`（Playwright の親ディレクトリを NODE_PATH に指定）。
 操作試作の入口は `prototypes/walkthrough/index.html`。旧作の画面は `public/review/index.html`。
 
 ## 判断待ち
