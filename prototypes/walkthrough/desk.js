@@ -1,5 +1,7 @@
 const desk = openDesk();
 const main = document.querySelector('main');
+// 移動だけは仕事の保存対象に含めない。
+let listing = false;
 
 function button(action, id, label, pressed, extra = '') {
   const toggle = pressed == null ? '' : `aria-pressed="${pressed}"`;
@@ -91,42 +93,73 @@ function controls(view) {
 function render(focus) {
   const view = current(desk.state);
   const { work, job, scene, use } = view;
+  const single = location.hash === '#B';
+  const layout = single ? 'B' : 'A';
+  document.title = '制作机 ｜ 配置 ' + layout;
+  main.classList.toggle('single', single);
+  const list = single && listing;
+  const choosing = job.mode === 'draft' && view.gap;
+  const place = choosing ? view.gap.title : use?.photo ? '画角' : use?.event ? '音の位置' : '場面の見本';
+  const links = button('mark', '', '← 元の印へ<small>' + work.scenes[work.mark.scene] + '</small>') +
+    button('home', '', '作品と仕事の選択へ');
   const gaps = Object.entries(work.gaps).filter(([, item]) => !job.draft[item.scene].sound);
   const cue = Object.values(work.gaps).find(item => item.scene === scene);
   const header = `
-    <header><b>制作机　/　配置 A</b><span role="status">${desk.saved ? '✓ 自動保存済み' : '未保存 ・ 閉じると変更が失われます'}</span></header>
+    <header><b>制作机</b><nav aria-label="配置">${['A','B'].map(id =>
+      `<a href="#${id}" ${id === layout ? 'aria-current="page"' : ''}>配置 ${id}</a>`).join('')}</nav>
+      <span role="status">${desk.saved ? '✓ 自動保存済み' : '未保存 ・ 閉じると変更が失われます'}</span></header>
     ${desk.state.home ? '<h1>作品と仕事を選ぶ</h1>' : ''}
-    <nav aria-label="作品と仕事">${jobs()}</nav>`;
+    <nav aria-label="作品と仕事">${jobs()}
+      ${desk.state.home ? '' : button('reset', '', 'この仕事を最初に戻す')}</nav>`;
   main.innerHTML = desk.state.home ? header : `${header}
     <div class="row title"><h1>${work.title} <em>${modes[job.mode]}</em></h1>
       <span>最後に成功した版（見本）　<b>${job.output ? '新版' : '旧版'}</b>　${job.adopted ? '新版を採用済み' : '採用版なし'}</span></div>
+    ${single ? `<div class="row path">
+      ${list ? button('detail', '', '← ' + (choosing ? view.gap.title + 'の候補' : work.scenes[scene]) + ' に戻る')
+        : button('list', '', '← 場面と不足の一覧へ')}
+      <b>${work.title} › ${list ? '場面と不足' : work.scenes[scene] + ' › ' + place}</b></div>` : ''}
     <div class="columns">
-      <aside><h2>${job.mode === 'alternate' ? '別案' : '作業案'}の場面</h2>
+      <aside ${single && !list ? 'hidden' : ''}><h2>${job.mode === 'alternate' ? '別案' : '作業案'}の場面</h2>
         ${Object.entries(work.scenes).map(([id, label], i) =>
           button('scene', id, `0${i+1}　${label}`, scene === id && ['draft','alternate'].includes(job.mode))).join('')}
         <h2>作業案の不足　${gaps.length}</h2>
         ${gaps.map(([id, item]) => button('gap', id,
           `<strong>◇　${item.title} ・ 未着</strong><small>${work.scenes[item.scene]}　→</small>`, job.mode === 'draft' && job.gap === id)).join('') || '<p>見本上の不足はありません</p>'}
-        ${button('mark', '', '← 元の印へ<small>' + work.scenes[work.mark.scene] + '</small>')}
-        ${button('home', '', '作品と仕事の選択へ')}
+        ${single ? '' : links}
       </aside>
-      <section><h2>場面の見本</h2>
+      <section ${list || (single && choosing) ? 'hidden' : ''}><h2>場面の見本</h2>
         <div class="frame"><small>画 ・ 見本（素材不足）</small><strong>${work.scenes[scene]}</strong>
           ${use?.photo ? `<small>${use.photo} ・ ${use.crop}</small>` : ''}</div>
         ${cue ? `<h2>音の位置 ・ 見本</h2><div class="track" data-event="${use.event}">
           <b>${use.time}</b>　${cue.cue}<br>◇<br>${cue.title} ・ ${use.sound ? cue.choices[use.sound][0] : '未着'}</div>` : ''}
       </section>
-      <aside>${controls(view)}</aside>
-    </div><small>固定の見本 ・ 実素材は不足。取得、書き出し、画・音の品質は検証外です。</small>`;
-  document.getElementById(focus)?.focus();
+      <aside ${list ? 'hidden' : ''}>${controls(view)}</aside>
+    </div>${single ? `<nav class="returns">${links}</nav>` : ''}
+    <small>固定の見本 ・ 実素材は不足。取得、書き出し、画・音の品質は検証外です。</small>`;
+  const destination = document.getElementById(focus);
+  if (destination?.offsetWidth) destination.focus();
+  else if (focus) {
+    const heading = main.querySelector('h1');
+    heading.tabIndex = -1;
+    heading.focus();
+    window.scrollTo(0, 0);
+  }
 }
 
 main.addEventListener('click', event => {
   const target = event.target.closest('button');
   if (!target) return;
   const { action, id } = target.dataset;
+  if (action === 'reset' && !confirm(current(desk.state).work.job + 'の保存内容を消して最初に戻しますか？')) return;
+  listing = action === 'list';
+  if (listing || action === 'detail') return render('title');
   const previous = current(desk.state).job.gap;
   desk.dispatch(action, id);
-  render(action === 'back' ? 'gap-' + previous : target.id);
+  const moved = main.classList.contains('single') && ['mark', 'home', 'work', 'reset'].includes(action);
+  render(moved ? 'title' : action === 'back' ? 'gap-' + previous : target.id);
+});
+window.addEventListener('hashchange', () => {
+  listing = false;
+  render('title');
 });
 render();

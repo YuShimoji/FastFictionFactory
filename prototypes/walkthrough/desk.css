@@ -26,12 +26,25 @@ p { color: #566364; margin: 6px 0 14px }
 .primary { background: #176957; color: white; text-align: center; font-weight: bold; margin-top: 20px }
 :disabled { background: #e5e9e7; color: #566364; cursor: default }
 .error { background: #fff2e3; color: #874011; padding: 12px; border-radius: 6px }
+header nav { margin-right: auto; gap: 4px }
+header a { padding: 6px 12px; color: inherit; border-radius: 6px }
+header a[aria-current] { background: #176957; color: white; text-decoration: none }
+#reset- { flex: none; min-width: auto; font-size: 13px; margin-left: auto; background: transparent }
+main.single { max-width: 940px }
+.single .columns { display: block }
+.single section { border: 0; padding-bottom: 0 }
+.single .frame { aspect-ratio: auto; min-height: clamp(160px, 30vh, 360px) }
+.path { justify-content: flex-start; margin-bottom: 12px }
+.path button { margin: 0 }
+.returns { margin-top: 16px }
+.returns button { flex: 1; align-self: stretch }
 @media (max-width: 850px) {
   .columns { grid-template-columns: 1fr 1fr }
   section { border-right: 0 }
   aside:last-child { grid-column: 1/-1; border-top: 1px solid #dbe0dc }
 }
 @media (max-width: 570px) {
+  #reset- { width: 100%; text-align: center; padding: 7px }
   .columns { display: block }
   nav button { flex: 1; min-width: 145px }
 }

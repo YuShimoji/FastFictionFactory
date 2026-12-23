@@ -68,6 +68,10 @@ function current(state) {
 function act(state, action, id) {
   const { work, job, gap, comparison, scene } = current(state);
   switch (action) {
+    case 'reset':
+      state.jobs[state.active] = initialState().jobs[state.active];
+      prepareJobs(state);
+      break;
     case 'home':
       state.home = true;
       break;

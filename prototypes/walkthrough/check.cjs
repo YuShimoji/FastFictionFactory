@@ -4,11 +4,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const output = path.resolve(process.argv[2] || 'D:/AI-Runs/FastFictionFactory/walkthrough');
-const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'walkthrough-'));
-fs.mkdirSync(output, { recursive: true });
+const root = path.resolve(process.argv[2] || 'D:/AI-Runs/FastFictionFactory/walkthrough/FF-028');
 
-async function run() {
+async function run(layout) {
+  const output = path.join(root, layout);
+  fs.mkdirSync(output, { recursive: true });
+  const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'walkthrough-'));
+  const steps = [];
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('fff.walkthrough.v1')));
   const errors = [];
   let context, page;
   async function open() {
@@ -19,10 +22,34 @@ async function run() {
     page.setDefaultTimeout(4000);
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => { if (!r.url().startsWith('file:')) errors.push(r.url()); });
-    await page.goto(pathToFileURL(path.join(__dirname, 'index.html')).href);
+    await page.goto(pathToFileURL(path.join(__dirname, 'index.html')).href + '#' + layout);
+    assert.equal(await page.locator('[aria-current]').innerText(), '配置 ' + layout);
   }
-  const click = id => page.locator('#' + id).click();
-  const shot = name => page.screenshot({ path: path.join(output, name + '.png'), fullPage: true });
+  const click = async id => {
+    const target = page.locator('#' + id);
+    if (layout === 'B' && /^(scene|gap)-/.test(id)) {
+      const before = await saved();
+      await page.locator('#list-').click();
+      assert.deepEqual(await saved(), before);
+      assert.equal(await page.locator('.columns > :visible').count(), 1);
+    }
+    const label = await target.innerText();
+    await target.click();
+    const copy = await page.locator('h1, h2, .frame, .track, p, button:not(#list-, #detail-)')
+      .evaluateAll(nodes => nodes.map(node => node.textContent.trim()).sort());
+    steps.push({ id, label, state: await saved(), copy });
+  };
+  const shot = async name => {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
+      if (await page.locator('#reset-').count()) {
+        assert.ok(await page.locator('#reset-').evaluate(el => el.offsetHeight < 60));
+      }
+      await page.screenshot({ path: path.join(output, name + '-' + width + '.png'), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  };
   const snapshot = () => page.evaluate(() => ({
     selected: [...document.querySelectorAll('[aria-pressed=true]')].map(b => b.id),
     order: [...document.querySelectorAll('[data-action=select]')].map(b => b.id),
@@ -32,6 +59,7 @@ async function run() {
   }));
   try {
     await open();
+    const initial = await saved();
     await shot('01-start');
     const read = selector => page.locator(selector).innerText();
     const job = () => page.evaluate(() => {
@@ -49,6 +77,11 @@ async function run() {
     assert.match(before.back, /店主が硬貨を確かめる/);
     assert.match(before.failure, /取得失敗/);
     await shot('02-failure');
+    for (const next of [layout === 'A' ? 'B' : 'A', layout]) {
+      await page.locator(`a[href="#${next}"]`).click();
+      await page.locator(`a[aria-current][href="#${next}"]`).waitFor();
+      assert.deepEqual(await snapshot(), before);
+    }
     await context.close();
     await open();
     const reopened = await snapshot();
@@ -80,7 +113,13 @@ async function run() {
     await click('get-');
     assert.match((await snapshot()).failure, /2回/);
     await click('back-');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'gap-coin');
+    if (layout === 'A') assert.equal(await page.evaluate(() => document.activeElement.id), 'gap-coin');
+    else {
+      assert.ok(await page.locator('.frame').isVisible());
+      await page.locator('#list-').click();
+      await page.locator('#detail-').click();
+      assert.ok(await page.locator('.frame').isVisible());
+    }
     assert.equal(await page.locator('#scene-shop').getAttribute('aria-pressed'), 'true');
     await shot('06-back');
     await click('gap-coin');
@@ -157,15 +196,35 @@ async function run() {
     await shot('13-preserved');
     await click('work-gloves');
     assert.deepEqual(await mark(), coinMark);
+    const completed = await saved();
+    page.once('dialog', dialog => dialog.dismiss());
+    await click('reset-');
+    assert.deepEqual(await saved(), completed);
+    for (const id of ['gloves', 'stars']) {
+      await click('work-' + id);
+      const beforeReset = await saved();
+      page.once('dialog', dialog => dialog.accept());
+      await click('reset-');
+      await page.reload();
+      beforeReset.jobs[id] = initial.jobs[id];
+      assert.deepEqual(await saved(), beforeReset);
+    }
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(output, 'check.json'), JSON.stringify({
       before, reopened, resumed, coinMark, old, updated, returned, springMark,
-      original, revised, impact, alternate, preserved,
+      original, revised, impact, alternate, preserved, steps,
       検証外: '固定の見本による取得・書き出し・時刻と印の内容、実素材の画と聴感、時間衝突、本人の操作評価'
     }, null, 2));
-    console.log('PASS offline restart, sort, resume, retry, version comparison, mark, jobs, crop, alternate');
+    console.log(layout, 'PASS offline restart, sort, resume, retry, version comparison, mark, jobs, crop, alternate, reset');
+    return steps;
   } finally {
     await context?.close();
   }
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+async function compare() {
+  const a = await run('A');
+  const b = await run('B');
+  assert.deepEqual(b, a);
+  console.log('PASS identical actions, labels and saved states:', a.length);
+}
+compare().catch(error => { console.error(error); process.exitCode = 1; });
