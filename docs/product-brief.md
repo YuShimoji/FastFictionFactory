@@ -1,44 +1,37 @@
-# Fast Fiction Factory MVP Skeleton Product Brief
+# FastFictionFactory 製品の正本（完成想定）
 
-## Purpose
+最終更新: 2026-12-23（本人が「正本と決まりを全部入れる」を選択）。
+この文書が完成想定の正本。`CONTINUATION.md` は現在地、`.scratch/video-production/map.md` は設計の判断の記録、`board/cards/` は作業。食い違うときはこの文書を優先する。
+2026-06-15 の初版（MVP 骨格: 物語メモ → 構造化候補 → 動画構成案）は `git show c5d1363:docs/product-brief.md` で読める。
 
-Fast Fiction Factory is a local-first fiction production workbench. The first MVP skeleton takes a raw story memo and turns it into reviewable structured candidates that a human author can adopt, keep provisional, hold, or reject.
+## 目的
 
-## Active Review Artifact
+物語の種（自作のメモ、または著作権の切れた原典）から、公開できる品質の物語動画を、少ない手作業で繰り返し作れるローカルの制作ツール。
 
-- Artifact id: `fff-mvp-skeleton-001`
-- Reviewable output: `public/review/index.html`
-- Open command: `Invoke-Item .\public\review\index.html`
-- Supporting manifest: `artifacts/artifact-manifest.json`
+## 完成条件（1.0）
 
-## MVP User Path
+| ID | 完成条件 | 由来 |
+|---|---|---|
+| C1 構成 | 自作メモか原典を取り込み、場面・人物・出来事の構成案ができ、人が採否を決められる | 初版の抽出・候補・採否の流れ |
+| C2 一本を書き出す | 通常の GUI で画・音・語り・字幕を当て、約10分の一本を書き出せる。足りない素材は不足として示す | 2026-12-13 の目標 |
+| C3 直して再試写 | 試写の観察から一箇所を直し、前後を見比べて再書き出しできる | 2026-12-13 の目標 |
+| C4 別題材 | 別の題材でも専用の処理なしで C1〜C3 が通る | 2026-12-13 の目標 |
+| C5 シリーズ | 同じ人物・設定から第2話を作れる | 初版の 1分・3分・10分・シリーズ形式 |
+| C6 出口 | 公開用の書き出し条件（解像度・字幕・クレジット・素材の出所表）が揃う。投稿そのものは本人が行う | 初版の QA（権利・YouTube 適合） |
 
-1. Paste or edit a raw story memo.
-2. Generate mocked extraction output locally.
-3. Review extracted elements, profile candidates, claim candidates, timeline candidates, task cards, and video outline candidates.
-4. Mark every candidate as `adopt`, `provisional`, `hold`, or `reject`.
-5. Review QA gates before any downstream production work.
+## 非目標
 
-## In Scope
+- 自動投稿、課金、素材の購入。
+- 画などの不足を生成で埋めること。例外は『双子の星』の語りの合成音声（本人 2026-12-23）。人の声を持ち込める設計は変えない。
+- 旧作（真鍮の蛾・CASE_DIGEST）の再採点や既定版への昇格。
+- 審査・許可のための文書を増やすこと。
 
-- Local memo intake.
-- Deterministic mock extraction for review skeleton purposes.
-- Structured candidate groups for people, places, organizations, events, objects, concepts, timelines, placeholders, historical references, fictional elements, undecided items, ambiguity, contradiction candidates, and foreshadowing candidates.
-- Review controls for candidate status.
-- Task cards that explain purpose, timing, creative utility, and risk.
-- Outline candidates for 1-minute, 3-minute, 10-minute, and series formats.
-- QA panel for story, canon, source, timeline, feasibility, subtitle, rights, and YouTube adapter risk.
+## 進め方の決まり（2026-12-23）
 
-## Out Of Scope
-
-- External publishing.
-- Production credentials.
-- Paid services.
-- Destructive migrations.
-- Automated YouTube upload.
-- Full AI video generation.
-- Any final canon decision without explicit human adoption.
-
-## Review Standard
-
-The skeleton is reviewable when the artifact opens locally, shows the sample memo, generates all required candidate categories, allows all required review states, and makes unresolved authority visible instead of silently finalizing canon.
+- R1 正本はこの文書1枚。地図は設計の記録で、この文書より下に置く。
+- R2 カードには `serves:`（効く完成条件の ID）を書く。どれにも効かないカードは作らない。調べものだけのカードは `serves: 探索` とし、同時に1枚まで。
+- R3 一つの画面や工程の操作試作は2回まで、1回あたりカード2枚まで。2回目も不合格なら試作をやめ、製品の最小版を作って触ってもらう。
+- R4 試作の結果に左右されない基盤（保存形式・書き出し）は、試作と並べて進める。
+- R5 本人の操作確認は段の検収（FF-018・FF-023・FF-026 など）だけ。間の合否は測れる基準で自動に決める。
+- R6 `CONTINUATION.md` に C1〜C6 の進み表を置き、週1回以上更新する。
+- R7 地図の子票（調査・grilling）は、完成条件を進めるときだけ増やす。

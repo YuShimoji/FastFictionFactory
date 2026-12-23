@@ -4,6 +4,7 @@ Do not grow this file into procedures, status, roadmap, closeout templates, or h
 
 Read these repo-local files before changing product behavior or review claims:
 
+- `docs/product-brief.md`（完成想定の正本）
 - `CONTINUATION.md`
 - `.scratch/video-production/map.md`
 - `docs/project-context.md`（先頭の「現行の目標」の節）
@@ -16,7 +17,9 @@ For residual work, report purpose, effect, requirements, state, owner, and next 
 
 ## 現行の目標とかんばん
 
-- 現行の目標は `.scratch/video-production/map.md`。食い違うときは、旧作（真鍮の蛾・CASE_DIGEST）の方針を書いた文書より地図を優先する。
+- 完成想定の正本は `docs/product-brief.md`（完成条件 C1〜C6）。地図 `.scratch/video-production/map.md` は設計の記録で、正本より下。旧作（真鍮の蛾・CASE_DIGEST）の文書より地図を優先する。
+- カードには `serves:`（効く完成条件）を書く。どれにも効かないカードは作らない（R2）。
+- 操作試作は一つの画面・工程につき2回まで。2回目も不合格なら製品の最小版へ切り替える（R3）。本人の操作確認は段の検収だけ（R5）。
 - 作業は `board/cards/` のカードから取る。取り方と終え方は `board/README.md`。
 - かんばんのカードの範囲で作ったコード・文書は `master` へ通常 push してよい（本人 2026-12-23）。force push・公開・素材の現物の commit は含まない。
 
