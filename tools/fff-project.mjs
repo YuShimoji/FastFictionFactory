@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { validateImportedAsset } from "./fff-assets.mjs";
 
 // One local writer per file. Array order controls playback, IDs survive reordering.
 // assetVersions use content identifiers. A relocated file keeps the same ID.
@@ -80,6 +81,7 @@ function validate(project) {
   for (const asset of assets.values()) {
     text(asset.kind, "asset.kind");
     text(asset.path, "asset.path");
+    if (asset.id.startsWith("sha256:") || "reviews" in asset) validateImportedAsset(asset);
   }
   validateEdit(project.draft, assets);
   const revisions = index(project.revisions, "revisions");
