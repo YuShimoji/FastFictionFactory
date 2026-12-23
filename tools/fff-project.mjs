@@ -37,6 +37,10 @@ function index(items, label, byId = new Map()) {
   return byId;
 }
 
+function milliseconds(item, key, minimum = 0) {
+  if (key in item) check(Number.isSafeInteger(item[key]) && item[key] >= minimum, key);
+}
+
 function validateEdit(edit, assets) {
   fields(edit, ["sourceVersionId", "scenes"], "edit");
   if ("sourceVersionId" in edit) check(assets.has(edit.sourceVersionId), "sourceVersionId");
@@ -44,16 +48,20 @@ function validateEdit(edit, assets) {
   const uses = new Map();
   index(edit.scenes, "scenes");
   for (const scene of edit.scenes) {
-    fields(scene, ["id", "title", "events", "uses"], "scene");
+    fields(scene, ["id", "title", "events", "uses", "fixedStartMs"], "scene");
+    milliseconds(scene, "fixedStartMs");
     text(scene.title, "scene.title");
     index(scene.events, "events", events);
     for (const event of scene.events) {
-      fields(event, ["id", "text"], "event");
+      fields(event, ["id", "text", "durationMs", "fixedPauseMs"], "event");
+      milliseconds(event, "durationMs", 1);
+      milliseconds(event, "fixedPauseMs");
       text(event.text, "event.text");
     }
     index(scene.uses, "uses", uses);
     for (const use of scene.uses) {
-      fields(use, ["id", "eventId", "role", "assetVersionId", "missing", "durationMs", "crop"], "use");
+      fields(use, ["id", "eventId", "role", "assetVersionId", "missing", "durationMs", "crop",
+        "cueEventId", "cueOffsetMs", "hitMs", "inMs", "outMs"], "use");
       check(scene.events.some(event => event.id === use.eventId), "use.eventId");
       text(use.role, "use.role");
       if (use.assetVersionId === null) {
@@ -61,7 +69,15 @@ function validateEdit(edit, assets) {
       } else {
         check(assets.has(use.assetVersionId) && !("missing" in use), "use.assetVersionId");
       }
-      if ("durationMs" in use) check(Number.isSafeInteger(use.durationMs) && use.durationMs > 0, "durationMs");
+      milliseconds(use, "durationMs", 1);
+      milliseconds(use, "cueOffsetMs");
+      milliseconds(use, "hitMs");
+      if ("cueEventId" in use) text(use.cueEventId, "cueEventId");
+      if ("inMs" in use || "outMs" in use) {
+        milliseconds(use, "inMs");
+        milliseconds(use, "outMs");
+        check(use.outMs > use.inMs && (use.durationMs === undefined || use.outMs <= use.durationMs), "use range");
+      }
       if ("crop" in use) {
         const c = use.crop;
         fields(c, ["x", "y", "width", "height"], "crop");
