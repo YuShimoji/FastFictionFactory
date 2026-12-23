@@ -20,6 +20,8 @@ For residual work, report purpose, effect, requirements, state, owner, and next 
 - 完成想定の正本は `docs/product-brief.md`（完成条件 C1〜C6）。地図 `.scratch/video-production/map.md` は設計の記録で、正本より下。旧作（真鍮の蛾・CASE_DIGEST）の文書より地図を優先する。
 - カードには `serves:`（効く完成条件）を書く。どれにも効かないカードは作らない（R2）。
 - 操作試作は一つの画面・工程につき2回まで。2回目も不合格なら製品の最小版へ切り替える（R3）。本人の操作確認は段の検収だけ（R5）。
+- 新しい作業は自分で始めず、`recordinator board add --kind <research|prep|implement|test|fetch|judge|design|accept>` でカードにしてから `board next` で振り分ける（2026-12-21 本人）。
+- Claude向けは判断・設計・検収（`judge`・`design`・`accept`）だけ。手順の決まった作業（調べもの・下準備・実装・試験の追加・取得や配置）はCodex・Antigravity・Haiku向けにする。
 - 作業は `board/cards/` のカードから取る。取り方と終え方は `board/README.md`。
 - かんばんのカードの範囲で作ったコード・文書は `master` へ通常 push してよい（本人 2026-12-23）。force push・公開・素材の現物の commit は含まない。
 
@@ -32,7 +34,7 @@ For residual work, report purpose, effect, requirements, state, owner, and next 
 ## 記録と増加の基準
 
 共通の開発思想は `~/.claude/docs/ops/principles.md`（正本は Recordinator の `docs/PRINCIPLES.md`）。文書・作業場所を増やす前に読む。
-Task・進捗・問い・提案・返却は、Recordinator の Task に書く（`~/.claude/docs/ops/principles.md` の「Task」、手順は `recordinator-forms`）。Project ID: p07ed9dd624。
+Recordinator の Task への書き込みは 2026-12-19 に止めた。結果はカードの `result`・commit message・`CONTINUATION.md` に書き、本人の判断待ちだけ Recordinator の問い（`recordinator ask`、Project ID: p07ed9dd624）にする。
 
 md を増やす commit（`board/out/` の結果など）は、本文に「Growth-Ok: 理由」を書き、同じ commit で次の行の md を現在値にする。
 
