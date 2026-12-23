@@ -135,7 +135,7 @@ function runProcess(command, args, { signal } = {}) {
 
     const onAbort = () => {
       child.kill();
-      finish(abortError(signal));
+      // Wait for close before removing staging files still open on Windows.
     };
 
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -746,8 +746,10 @@ export async function exportRevision(project, revisionId, options = {}) {
     }
     ffmpegArgs.push(stagedVideo);
 
+    options.onStage?.("映像と音声を書き出し中");
     await runProcess("ffmpeg", ffmpegArgs, { signal });
 
+    options.onStage?.("尺と再生データを検査中");
     const probe = await probeMedia(stagedVideo, { countFrames: true, signal });
     const subtitlePackets = stagedSubtitles ? await probeSubtitles(stagedSubtitles, { signal }) : [];
     const verifiedProbe = verifyProbe({

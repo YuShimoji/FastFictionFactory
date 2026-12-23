@@ -136,6 +136,7 @@
       } else {
         if (json.savedAt) document.body.dataset.savedAt = json.savedAt;
         lastFailedPayload = null;
+        screening?.dispatchEvent(new Event("saved"));
         if (reqCounter === localCounter && !queuedPayload) {
           clearLocalPending();
           setSaveUI("saved", { savedAt: json.savedAt || "" });
@@ -375,6 +376,145 @@
     });
   }
 
+  const screening = document.getElementById("screening");
+  if (screening) {
+    const video = screening.querySelector("video");
+    const start = document.getElementById("export-start");
+    const cancel = document.getElementById("export-cancel");
+    const status = document.getElementById("export-status");
+    const error = document.getElementById("export-error");
+    const list = document.getElementById("screening-list");
+    const watch = document.getElementById("screening-watch");
+    const version = document.getElementById("screening-version");
+    let state, selected, poll, sequence = 0, lastWrite = 0;
+    const difference = item => item.changed ? "今の作業案と差あり" : "保存済みの作業案と同じ編集内容";
+    const showError = message => {
+      error.hidden = !message;
+      error.textContent = message;
+    };
+    async function request(body) {
+      body.set("file", projectFile);
+      const response = await fetch("/screening", { method: "POST", body, keepalive: true });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error);
+      return result;
+    }
+    function showWatch(saved) {
+      const ranges = saved?.ranges || [];
+      const sec = ms => (ms / 1000).toFixed(2) + "秒";
+      const complete = ranges.length === 1 && ranges[0][0] === 0 &&
+        ranges[0][1] >= Math.round(video.duration * 1000) - 1;
+      watch.textContent = !ranges.length ? "未視聴" :
+        (complete ? "全編視聴済み" : "途中") + " ・ 位置 " + sec(saved.position) +
+        " ・ 見た範囲 " + ranges.map(([a,b]) => sec(a) + "〜" + sec(b)).join("、");
+    }
+    function saveWatch() {
+      if (!selected || !video.readyState || !Number.isFinite(video.duration)) return;
+      lastWrite = Date.now();
+      const id = selected;
+      const played = video.played;
+      const ranges = Array.from({ length: played.length }, (_,i) =>
+        [Math.round(played.start(i)*1000), Math.round(played.end(i)*1000)]);
+      const position = Math.round(video.currentTime*1000);
+      request(new URLSearchParams({ action: "watch", id, position, ranges: JSON.stringify(ranges) }))
+        .then(result => {
+          const saved = result.outputs.find(o => o.id === id)?.watch;
+          const item = state.outputs.find(o => o.id === id);
+          if (item) item.watch = saved;
+          if (id === selected) showWatch(saved);
+        }).catch(err => showError("試写位置を保存できません ・ " + err.message));
+    }
+    video.ontimeupdate = () => {
+      if (!video.paused && Date.now() - lastWrite > 1500) saveWatch();
+    };
+    video.onpause = saveWatch;
+    video.onseeked = saveWatch;
+    window.addEventListener("pagehide", saveWatch);
+    video.onerror = () => showError("この動画を再生できません。出力ファイルと再生環境を確認してください。");
+    function selectOutput() {
+      const item = state.outputs.find(o => o.id === list.value);
+      if (!item) return;
+      version.textContent = "試写対象 ・ 固定版 " + item.revisionId + " ・ 動画 " + item.id.slice(0,8) + " ・ " + difference(item);
+      document.getElementById("screening-excluded").textContent = item.excluded.length
+        ? "不足・除外 " + item.excluded.join("、") : "";
+      if (selected === item.id && video.hidden === !item.available) return;
+      saveWatch();
+      video.pause();
+      selected = item.id;
+      video.replaceChildren();
+      video.removeAttribute("src");
+      video.hidden = !item.available;
+      watch.textContent = item.available ? "" : "出力ファイルがありません。";
+      if (!item.available) { video.load(); return; }
+      const src = "/screening?" + new URLSearchParams({ file: projectFile, id: selected });
+      video.onloadedmetadata = () => {
+        showWatch(item.watch);
+        const pos = (item.watch?.position || 0) / 1000;
+        if (pos) video.currentTime = Math.min(pos, video.duration);
+      };
+      video.src = src;
+      if (item.subtitles) {
+        const track = document.createElement("track");
+        Object.assign(track, { kind: "subtitles", srclang: "ja", label: "日本語", default: true, src: src + "&subtitles" });
+        video.append(track);
+      }
+    }
+    list.onchange = selectOutput;
+    async function refresh(action = "status") {
+      clearTimeout(poll);
+      const seq = ++sequence;
+      const body = new URLSearchParams({ action, revision: bodyRevId, id: state?.job?.id || "" });
+      if (action === "start") {
+        if (saveState !== "saved") return showError("作業案の保存完了後に書き出してください。");
+        start.disabled = true;
+        for (const row of screening.querySelectorAll(".approval")) {
+          if (row.querySelector("input").checked) body.append("confirm", JSON.stringify([
+            row.dataset.use, row.dataset.asset, row.querySelector("input:not([type])").value,
+          ]));
+        }
+      }
+      try {
+        const next = await request(body);
+        if (seq !== sequence) return;
+        if (action === "start") {
+          for (const row of screening.querySelectorAll(".approval")) {
+            const box = row.querySelector("input");
+            if (box.checked && next.confirmed.includes(row.dataset.use)) {
+              row.classList.remove("approval");
+              row.textContent = box.parentElement.textContent.trim() + "済み";
+            }
+          }
+        }
+        const { job, outputs } = next;
+        const running = job?.state === "running";
+        const finished = state?.job?.state === "running" && job?.state === "success";
+        state = next;
+        start.disabled = !!running;
+        cancel.hidden = !running;
+        status.textContent = job ? job.message + " ・ 固定版 " + job.revisionId + " ・ " + difference(job) : "未出力";
+        if (running) poll = setTimeout(() => refresh(), 400);
+        document.getElementById("screening-player").hidden = !outputs.length;
+        if (outputs.length) {
+          list.replaceChildren(...outputs.map((o,i) => new Option(
+            (i ? "以前の成功版" : "最後の成功版") + " ・ 固定版 " + o.revisionId + " ・ " +
+            (o.createdAt ? new Date(o.createdAt).toLocaleString("ja-JP") : "") + " ・ " + o.id.slice(0,8), o.id)));
+          const wanted = finished && video.paused ? job.id : selected || state.last;
+          if (outputs.some(o => o.id === wanted)) list.value = wanted;
+          selectOutput();
+        }
+      } catch (err) {
+        if (seq !== sequence) return;
+        start.disabled = false;
+        showError(err.message);
+        if (state?.job?.state === "running") poll = setTimeout(() => refresh(), 1500);
+      }
+    }
+    start.onclick = () => { showError(""); refresh("start"); };
+    cancel.onclick = () => refresh("cancel");
+    screening.addEventListener("saved", () => refresh());
+    refresh();
+  }
+
   if (!dataEl) return;
   const data = JSON.parse(dataEl.textContent);
   const stage = document.getElementById("preview-visual");
@@ -602,7 +742,9 @@
     rafId = requestAnimationFrame(tick);
   }
 
+  screening?.querySelector("video").addEventListener("play", () => { pauseMix(); stopSolo(); });
   playBtn.addEventListener("click", () => {
+    screening?.querySelector("video").pause();
     stopSolo();
     if (playing) {
       pauseMix();

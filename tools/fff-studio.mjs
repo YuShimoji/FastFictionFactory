@@ -14,6 +14,7 @@ import {
   loadProject, loadProjectBackup, loadRecoverySnapshot, saveProject, saveRecoverySnapshot,
 } from "./fff-project.mjs";
 import { calculateTiming } from "./fff-timing.mjs";
+import { screening } from "./fff-screening.mjs";
 
 const execFileAsync = promisify(execFile);
 const library = resolve("projects");
@@ -1180,7 +1181,37 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
     ${forkButton(file, revisionId, "この固定版から別案を開く", { cls: "primary small" })}
   </div>` : ""}
   ${returnBar}
-  ${renderIssuesBar(file, revisionId, issues, scene?.id ?? null, focusUse)}`;
+  ${renderIssuesBar(file, revisionId, issues, scene?.id ?? null, focusUse)}
+  <section class="panel" id="screening">
+    <div class="row">
+      <button class="primary" id="export-start">試写用に書き出す</button>
+      <span role="status" id="export-status"></span>
+      <button id="export-cancel" hidden>中断</button>
+    </div>
+    <details id="export-assets"><summary>試写に使う素材と不足</summary>
+      <p>利用条件を確認して試写に採用した箇所だけを書き出します。未確認の素材は省きます。</p>
+      ${edit.scenes.filter(s => !s.omitted).flatMap(s => s.uses.map(u => {
+        const asset = assetsById.get(u.assetVersionId);
+        const label = escape(s.title + " ・ " + (ROLE_LABELS[u.role] || u.role));
+        if (!asset || refStates.get(asset.id) !== "linked") return `<p>${label} ・ 不足</p>`;
+        const review = asset.reviews?.find(r => r.useId === u.id && r.purpose === "試写");
+        const name = label + " ・ " + escape(displayAssetName(asset));
+        if (review?.confirmed && review.decision === "accepted") return `<p>${name} ・ 試写に採用済み</p>`;
+        if (review?.decision === "rejected") return `<p>${name} ・ 不採用</p>`;
+        return `<div class="row approval" data-use="${escape(u.id)}" data-asset="${escape(asset.id)}">
+          <label><input type="checkbox"> ${name} を試写に採用</label>
+          <label>確認した利用条件<input value="${escape(review?.terms)}"></label></div>`;
+      })).join("")}
+    </details>
+    <p id="export-error" role="alert" hidden></p>
+    <div id="screening-player" hidden>
+      <label>全編の試写<select id="screening-list"></select></label>
+      <strong id="screening-version"></strong>
+      <div id="screening-excluded"></div>
+      <video controls playsinline preload="metadata" aria-label="全編の試写" style="width:100%;max-height:52vh;background:#111"></video>
+      <div id="screening-watch"></div>
+    </div>
+  </section>`;
 
   const bodyAttrs = {
     "data-project-file": file,
@@ -1383,6 +1414,16 @@ function applyEditAction(project, data) {
   return { nextSceneId, nextFocusUse };
 }
 
+// An export or viewing position can be saved while a file is copied or probed.
+function latestWithImport(path, asset) {
+  const latest = loadProject(path);
+  const existing = latest.assetVersions.find(a => a.id === asset.id);
+  if (!existing) latest.assetVersions.push(asset);
+  else if (existing.kind === asset.kind && existing.source === asset.source) existing.path = asset.path;
+  else throw Error("取り込み中に素材情報が変わりました。再読み込みしてください。");
+  return latest;
+}
+
 async function handleSourceTextPaste(project, data) {
   const text = String(data.get("sourceText") ?? "");
   if (!text.trim()) throw new RangeError("原典の本文を入力してください。");
@@ -1395,7 +1436,7 @@ async function handleSourceTextPaste(project, data) {
     const asset = await importAsset(project, tmpFile, {
       kind: "text", source: name, storeDir: join(library, "_assets", project.id),
     });
-    project.draft.sourceVersionId = asset.id;
+    return asset;
   } finally {
     rmSync(tmpFile, { force: true });
   }
@@ -1473,7 +1514,7 @@ const server = createServer(async (req, res) => {
       const kind = VALID_KINDS.has(requestedKind) ? requestedKind : inferKind(fileName);
       const source = decode("x-source").trim() || fileName;
       if (!files().includes(file)) return res.writeHead(400).end(JSON.stringify({ error: "作品が見つかりません。" }));
-      const project = loadProject(join(library, file));
+      let project = loadProject(join(library, file));
       if (project.resume?.revisionId !== undefined && project.resume?.revisionId !== null) {
         return res.writeHead(400).end(JSON.stringify({ error: "固定版は編集できません。作業案を開いてください。" }));
       }
@@ -1490,6 +1531,7 @@ const server = createServer(async (req, res) => {
           kind, source, storeDir: join(library, "_assets", project.id),
         });
         const durationMs = ["audio", "video"].includes(kind) ? await probeDurationMs(asset.path) : undefined;
+        project = latestWithImport(join(library, file), asset);
         const assignSceneId = decode("x-assign-scene-id");
         const assignUseId = decode("x-assign-use-id");
         if (assignSceneId && assignUseId) {
@@ -1616,7 +1658,7 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (route === "GET /") return res.end(page(home(), { title: "作品一覧", narrow: true }));
     if (route === "GET /new") return res.end(page(newProject, { title: "新規作品", narrow: true }));
-    if (!["POST /new", "POST /open", "POST /edit", "POST /revision", "POST /recovery", "GET /work"].includes(route)) {
+    if (!["POST /new", "POST /open", "POST /edit", "POST /revision", "POST /recovery", "GET /work", "POST /screening", "GET /screening"].includes(route)) {
       return res.writeHead(404).end();
     }
 
@@ -1643,6 +1685,21 @@ const server = createServer(async (req, res) => {
     if (!files().includes(file)) throw Error("Unknown file");
     activeFile = file;
     const fullPath = join(library, file);
+
+    if (route === "GET /screening") {
+      const output = loadProject(fullPath).exports.find(e => e.id === url.searchParams.get("id") && e.mode === "preview");
+      const path = url.searchParams.has("subtitles") ? output?.files?.subtitles : output?.files?.video;
+      if (!path) return res.writeHead(404).end();
+      return serveMedia(req, res, path);
+    }
+    if (route === "POST /screening") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      try {
+        return res.end(JSON.stringify(screening(fullPath, loadProject(fullPath), data)));
+      } catch (error) {
+        return res.writeHead(400).end(JSON.stringify({ error: error.message }));
+      }
+    }
 
     if (route === "POST /recovery") {
       const action = data.get("action");
@@ -1813,7 +1870,9 @@ const server = createServer(async (req, res) => {
       }
       const back = parseBack(data.get("back"), project);
       if (data.get("action") === "source-set") {
-        await handleSourceTextPaste(project, data);
+        const asset = await handleSourceTextPaste(project, data);
+        project = latestWithImport(fullPath, asset);
+        project.draft.sourceVersionId = asset.id;
         project.savedAt = new Date().toISOString();
         saveProject(fullPath, project);
         return res.writeHead(303, { Location: workUrl(file, { back }) }).end();
