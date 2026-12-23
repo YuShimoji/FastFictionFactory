@@ -1,19 +1,19 @@
 ---
 id: HK-FF-003
 title: 残っているテストをすべて回し、失敗の原因を分ける
-status: ready
+status: doing
 device: J
 agent: codex,antigravity,haiku
 review: none
-serves: 探索
 depends: FF-001
 done_when: board/out/HK-FF-003.md に tests/ の全ファイルの結果と時間があり、失敗した試験すべてに原因の分類がある
 lease_hours: 2
-owner:
-claimed_at:
+owner: codex@J
+claimed_at: 2026-12-23T16:32:12Z
 result:
 blocked_reason:
 question:
+serves: 探索
 kind: test
 prefer: codex
 source: haiku-card
@@ -38,3 +38,4 @@ source: haiku-card
 ## 履歴
 - 2026-12-22T17:35:56Z add claude（docs/haiku から移した）
 - 2026-12-23T08:20:00Z serves 追加（製品の正本 docs/product-brief.md の決まり R2） claude
+- 2026-12-23T16:32:12Z take codex@J
