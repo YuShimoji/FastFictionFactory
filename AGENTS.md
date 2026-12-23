@@ -33,4 +33,4 @@ Task・進捗・問い・提案・返却は、Recordinator の Task に書く（
 
 md を増やす commit（`board/out/` の結果など）は、本文に「Growth-Ok: 理由」を書き、同じ commit で次の行の md を現在値にする。
 
-growth-baseline: files=482 md=186 worktrees=1
+growth-baseline: files=485 md=189 worktrees=1
