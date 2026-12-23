@@ -1,6 +1,6 @@
 # HK-FF-001 fff-state.mjs のサブコマンド地図を書き出す
 
-Status: open
+Status: taken antigravity@J 2026-12-23 13:06 JST
 種類: 構造の書き出し
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 1本（約4万行の tools/ のうち fff-state.mjs の分岐部分）、30分以内の想定
