@@ -1,7 +1,7 @@
 ---
 id: HK-FF-002
 title: tools/ の全スクリプトを棚卸しし、流用できる部品を挙げる
-status: doing
+status: done
 device: J
 agent: codex,antigravity,haiku
 review: none
@@ -10,7 +10,7 @@ done_when: board/out/HK-FF-002.md に tools/ の全ファイルの役割・入�
 lease_hours: 2
 owner: codex@J
 claimed_at: 2026-12-23T04:10:34Z
-result:
+result: d5e4f4a board/out/HK-FF-002.md に役割・主な引数・入出力・外部の道具を記載。tools 全18本と表18行の名前・改行数・git grep 参照数が一致、参照0件は末尾6本。5ファイル9関数の定義を静的照合。対象スクリプトは実行せず。
 blocked_reason:
 question:
 kind: research
@@ -37,3 +37,4 @@ source: haiku-card
 ## 履歴
 - 2026-12-22T17:35:56Z add claude（docs/haiku から移した）
 - 2026-12-23T04:10:34Z take codex@J
+- 2026-12-23T04:13:50Z done codex@J
