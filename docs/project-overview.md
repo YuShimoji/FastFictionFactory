@@ -2,6 +2,8 @@
 
 This page is a navigation map for quickly understanding the current Fast Fiction Factory project from the Markdown set. It points to existing source documents instead of replacing them.
 
+現行の目標と状態はリポジトリ直下の `CONTINUATION.md` を読む。以下は旧作（2026-08 まで）の案内。
+
 ## Current product/control-plane route — 2026-07-27 JST
 
 The active/default artifact remains `fff-private-previsualization-timeline-001`. The accepted successor is silent, default-off `fff-private-raster-case-digest-001`, with human acceptance limited to CASE_DIGEST comprehension, review-caption readability, and the unchanged visual sequence. Rejected materialized motion remains archive-only, and the prior clarity narrative remains quarantined.
@@ -19,12 +21,12 @@ Invoke-Expression $manifest.validation_command
 
 | Question | Primary document | What it answers |
 | --- | --- | --- |
-| What is the current artifact and review state? | [`review/current-status.md`](review/current-status.md) | Active artifact, implemented features, verified behavior, missing work, and next recommended slice. |
+| What is the current artifact and review state? | `CONTINUATION.md`（リポジトリ直下） | Active artifact, implemented features, verified behavior, missing work, and next recommended slice. |
 | What is the current material strategy? | [`review/asset-rights-readiness-packet.md`](review/asset-rights-readiness-packet.md) | Owner composition pass, 14-requirement plan, 28-reference evidence separation, minimum set, and the next compressed decision. |
 | What can another creator understand now? | [`review/production-storyboard-brief.md`](review/production-storyboard-brief.md) | Premise, core terms, six-beat progression, 19 planning frames, positive success conditions, negative guards, and the H1 comprehension question. |
 | What remains the operational source? | [`review/production-execution-pack.md`](review/production-execution-pack.md) | The preserved six-beat run, 19-shot ledger, 14 generic requirements, synthetic timing evidence, and closed production boundaries. |
 | What has been implemented by slice? | [`local-view/artifacts.md`](local-view/artifacts.md) | Artifact-by-artifact inventory with purpose, paths, screenshots, smoke evidence, and review status. |
-| What does each implementation slice contain? | [`review/*.md`](review/current-status.md) | Per-slice review notes with implemented items, preserved product truth, validation notes, known limitations, and next slice. |
+| What does each implementation slice contain? | `review/*.md` | Per-slice review notes with implemented items, preserved product truth, validation notes, known limitations, and next slice. |
 | What is the product supposed to be? | [`product-brief.md`](product-brief.md) | MVP purpose, user path, scope, out-of-scope boundaries, and review standard. |
 | What is the local workflow? | [`workflow.md`](workflow.md) | Memo intake, mock extraction, candidate review, task planning, outline packaging, and QA review flow. |
 | What data shape is expected later? | [`data-model.md`](data-model.md) | Portable state envelope and entity shapes for later persistence. |
@@ -47,14 +49,14 @@ Invoke-Expression $manifest.validation_command
 | Editorial Revision Roundtrip | Preserved safe-patch source | [`review/editorial-revision-roundtrip.md`](review/editorial-revision-roundtrip.md) | `artifacts/editorial-revision-roundtrip-result.json`, `artifacts/editorial-revision/`, `public/review/index.html?mode=revision` |
 | Bridge Editorial Handoff Pack | Preserved immutable source; ready for local manual delivery | [`review/bridge-editorial-handoff-pack.md`](review/bridge-editorial-handoff-pack.md) | `artifacts/bridge-editorial-handoff-pack-result.json`, `artifacts/editorial-handoff/`, `public/review/index.html?mode=handoff` |
 | Bridge Storyboard Flow | Preserved source baseline | [`review/bridge-storyboard-flow.md`](review/bridge-storyboard-flow.md) | `artifacts/bridge-storyboard-flow-result.json`, `artifacts/review-screens/bridge-storyboard-flow.png`, `public/review/index.html?mode=bridge` |
-| MVP skeleton review workbench | Ready for local review | [`review/first-mvp-review.md`](review/first-mvp-review.md) | `artifacts/fff-mvp-skeleton-review.png` |
-| JSON export/import | Ready for local review | [`review/json-export-import-review.md`](review/json-export-import-review.md) | Current visual evidence moved to the shared review screenshot. |
-| Visual Review Hub | Ready for local review | [`review/visual-review-hub-review.md`](review/visual-review-hub-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
-| Local file persistence and review ergonomics | Ready for local review | [`review/file-persistence-review.md`](review/file-persistence-review.md), [`review/review-ergonomics-review.md`](review/review-ergonomics-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
-| Claim Ledger | Ready for local review | [`review/claim-ledger-review.md`](review/claim-ledger-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
-| Timeline View and v1.3 contract | Ready for local review | [`review/timeline-view-review.md`](review/timeline-view-review.md), [`review/v1-3-compliance-review.md`](review/v1-3-compliance-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
-| Profile/Ghost Flow | Ready for local review | [`review/profile-ghost-flow-review.md`](review/profile-ghost-flow-review.md), [`review/checkpoint-readback.md`](review/checkpoint-readback.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
-| Extraction Contract and freeform review intake | Ready for local review | [`review/extraction-contract-review.md`](review/extraction-contract-review.md), [`review/freeform-review-intake.md`](review/freeform-review-intake.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| MVP skeleton review workbench | Ready for local review | — | `artifacts/fff-mvp-skeleton-review.png` |
+| JSON export/import | Ready for local review | — | Current visual evidence moved to the shared review screenshot. |
+| Visual Review Hub | Ready for local review | — | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| Local file persistence and review ergonomics | Ready for local review | — | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| Claim Ledger | Ready for local review | — | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| Timeline View and v1.3 contract | Ready for local review | [`review/v1-3-compliance-review.md`](review/v1-3-compliance-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| Profile/Ghost Flow | Ready for local review | — | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
+| Extraction Contract and freeform review intake | Ready for local review | [`review/freeform-review-intake.md`](review/freeform-review-intake.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
 | Local extraction adapter expansion | Ready for local review | [`review/local-extraction-adapter-expansion-review.md`](review/local-extraction-adapter-expansion-review.md) | `artifacts/fff-current-review-screenshot.png`, `artifacts/fff-review-contact-sheet.png` |
 | Model/API boundary spec | Ready for local review | [`review/model-api-boundary-spec.md`](review/model-api-boundary-spec.md) | `artifacts/model-api-boundary-envelope.example.json`, `artifacts/model-api-boundary-smoke-result.json` |
 | Provider envelope readiness no-call | Ready for local readback | [`review/provider-envelope-readiness-no-call.md`](review/provider-envelope-readiness-no-call.md) | `artifacts/provider-envelope-readiness-no-call.example.json`, `artifacts/provider-envelope-readiness-no-call-result.json` |
@@ -121,7 +123,7 @@ Invoke-Item .\artifacts\fff-review-contact-sheet.png
 
 | Work | Current state | Where it is tracked | Boundary to keep |
 | --- | --- | --- | --- |
-| Profile page and ghost node flow | Ready for local review | [`idea-ledger.md`](idea-ledger.md), [`review/current-status.md`](review/current-status.md), [`review/profile-ghost-flow-review.md`](review/profile-ghost-flow-review.md) | Do not finalize Toma fate, brass moth truth, or Council motive. |
+| Profile page and ghost node flow | Ready for local review | [`idea-ledger.md`](idea-ledger.md), `CONTINUATION.md`（リポジトリ直下） | Do not finalize Toma fate, brass moth truth, or Council motive. |
 | Actual Model/API extraction adapter | Not started | [`idea-ledger.md`](idea-ledger.md), [`review/model-api-boundary-spec.md`](review/model-api-boundary-spec.md), [`review/provider-envelope-readiness-no-call.md`](review/provider-envelope-readiness-no-call.md), [`review/source-span-routing-review-pack.md`](review/source-span-routing-review-pack.md), [`review/local-extraction-adapter-expansion-review.md`](review/local-extraction-adapter-expansion-review.md) | Keep model/API work behind explicit authorization, the no-call envelope, local validator, source-span, routing, and review-safe default gates. |
 | Durable project database | Not started | [`idea-ledger.md`](idea-ledger.md) | Decide storage and migration policy before persistence work. |
 | Publishing and video generation | Out of scope for the current MVP | [`product-brief.md`](product-brief.md), [`idea-ledger.md`](idea-ledger.md) | No upload, credentials, public release, or AI video generation in the current review lane. |

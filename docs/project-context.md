@@ -1,5 +1,13 @@
 # Project Context
 
+## 現行の目標 — 2026-12-23
+
+任意の原典・人声・画を持ち込み、通常の GUI で一本を書き出し、試写し、一箇所を直して再試写できる。別の題材でも専用の処理なしで再現できる。生成は必須にせず、足りない素材は不足として示す。
+
+- 目標と決定の正本は `.scratch/video-production/map.md`、用語は `GLOSSARY.md`、状態は `CONTINUATION.md`、作業は `board/cards/`。
+- `artifacts/primary-imagery-quarantine/primary-imagery-quarantine.json` の制約は続く。
+- **この節より下は、旧作（真鍮の蛾・CASE_DIGEST）の 2026-08-13 までの記録。** 「current」「active」「next」「re-entry」などの語も当時のもので、今の指示として読まない。本文にある `docs/review/current-status.md` は 2026-12 に削除した。
+
 ## CASE_DIGEST validation unlock — 2026-08-13 JST
 
 - Live `master` remains clean and equal to `origin/master` at `bcdf84e4d89f26bf41d288f8282d7ae50911cc1e`; this unintegrated control-plane worktree remains the implementation lane.

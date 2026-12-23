@@ -13,14 +13,14 @@ Status: open（2026-12-23 14:35 JST release antigravity@J 環境要因 カード
 ## 読むファイル
 
 - `tools/fff-state.mjs`（サブコマンドの分岐と、各サブコマンドが呼ぶ関数の先頭）
-- `docs/review/current-status.md`（今の入口として書かれているコマンド）
+- `CONTINUATION.md` と `docs/project-context.md`（今の入口として書かれているコマンド）
 - `artifacts/artifact-manifest.json` の `validation_command`
 
 ## やること
 
 1. `git grep -noE "['\"](validate|build|verify|status|resume|check)-[a-z0-9-]+['\"]" tools/fff-state.mjs` などでサブコマンド名をすべて拾う。
 2. サブコマンドごとに1行の表を作る：名前、何を確かめる・作るか（呼ぶ関数と先頭のコメントから）、読む入力ファイル、ファイルを書くか（書くなら何を）。
-3. 各名前で `git grep -l <名前> -- docs .scratch AGENTS.md artifacts/artifact-manifest.json` を実行し、参照している文書を列にする。`current-status.md` か `artifact-manifest.json` にあるものを「今の入口」、それ以外を「過去」と分ける。
+3. 各名前で `git grep -l <名前> -- docs .scratch AGENTS.md artifacts/artifact-manifest.json` を実行し、参照している文書を列にする。`project-context.md` か `artifact-manifest.json` にあるものを「今の入口」、それ以外を「過去」と分ける。
 4. 「今の入口」だけを、実行例つきで先頭にまとめる。
 
 ## やってはいけないこと

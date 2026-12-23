@@ -1,0 +1,76 @@
+# CONTINUATION — FastFictionFactory
+
+最終確認: 2026-12-23（git・実テスト・かんばんと照合）
+
+## 目標と完成条件
+
+任意の原典・人声・画を持ち込み、通常の GUI で一本を書き出し、試写し、一箇所を直して再試写できる。別の題材でも専用の処理なしで同じことができる。
+生成モデルも生成済みの素材も必須にしない。足りない素材は不足として示し、生成で埋めない。
+正本: [判断地図](.scratch/video-production/map.md)、[用語](GLOSSARY.md)。地図の範囲は機能契約と開発順までで、製品の実装はかんばんの FF-010 以降が受け持つ。公開・投稿・素材の購入は範囲外。
+
+## 現在地
+
+| 段 | カード | 2026-12-23 の状態 |
+|---|---|---|
+| 設計を終える | FF-002〜007、FF-028 | 操作試作は配置A・Bとも、Codex の自動操作の確認を通った。本人の操作確認（FF-005）と開発順の選択（FF-007）が残る |
+| 一本を書き出して再開できる | FF-008〜018 | 『双子の星』B1 の素材候補を集めた。人声は未取得。採否の確認（FF-009）が残り、製品の実装は未着手 |
+| 試写から一箇所直す | FF-019〜023 | 未着手 |
+| 別題材で再現する | FF-024〜027 | 未着手 |
+
+カードごとの最新の状態は `board/cards/` が正本で、ここへは写さない。取り方は [board/README.md](board/README.md)。
+操作試作の入口は `prototypes/walkthrough/index.html`。旧作の画面は `public/review/index.html`。
+
+## 判断待ち
+
+| 判断 | 選択肢 | 選ぶと変わること | 止まっている作業 |
+|---|---|---|---|
+| 試作の使いやすさと配置（FF-005） | A / B / 組合せ / どちらも作り直し | 製品の画面の配置と、作り直しの有無 | FF-007 と、それを待つ製品の実装 |
+| B1 の素材の採否（FF-009） | 候補と用途ごとに採用 / 保留 / 不採用 | 一本目で使う素材と、残る不足 | FF-018 |
+
+次の2件は旧作の判断で、旧作を再開するまで保留（本人が旧作の検査を直さないと決めた 2026-12-23）。
+
+- 旧 D3: 整理で壊れた旧作の検査をどう扱うか。
+- 旧 D4: Toma の運命、真鍮の蛾の真相、評議会の動機。
+
+旧 D1（統合順）と旧 D2（master への push）は 2026-12-23 に本人が回答済み。整理の枝だけを統合し、かんばんの範囲は master へ通常 push する。
+
+## 次の一手
+
+- Claude: FF-005 で試作を点検し、本人に触り比べてもらう。FF-009 で素材の採否を聞く。
+- 本人: 上の2件に答える。
+- Codex: 毎時の巡回が、依存の解けたカードを番号順に1枚ずつ進める。
+
+## 検証
+
+`node --test tests/<ファイル>` を1本ずつ実行した結果（2026-12-23、整理の枝の統合前と後）。
+
+| テスト | 統合前（通過/失敗） | 統合後 |
+|---|---|---|
+| fff-case-digest-control-plane-convergence | 10/0 | 10/0 |
+| fff-case-digest-control-plane-integration-evidence | 13/0 | 13/0 |
+| fff-private-pipeline | 0/6 | 0/6（失敗の項目も同じ） |
+| fff-private-full-raster-candidate | 3/1 | 整理で削除 |
+| fff-private-raster-case-digest | 13/1 | 整理で削除 |
+| fff-transition-continuity-narrative-clarity | 5/1 | 整理で削除 |
+
+いずれも旧作の検査で、新しい目標の実績には数えない。`artifacts/artifact-manifest.json` には、整理で消した旧成果物への参照が残る。消した物は `git show 41d1a55:<パス>` で読める。
+
+## 統合していない枝
+
+旧作の枝は統合も削除もしない（本人 2026-12-23）。すべて origin にある。
+
+| 旧作の枝 | 先頭 | 最終 commit |
+|---|---|---|
+| `codex/cloud-development-20261011` | `48c53a5` | 2026-10-11 |
+| `codex/densou-series-intake-v1` | `9a6c397` | 2026-08-13 |
+| `codex/fastfiction-handoff-20260803` | `a196a01` | 2026-08-31 |
+| `codex/fff-case-digest-editorial-treatment-v1` | `fd6c8e0` | 2026-07-28 |
+| `codex/fff-case-digest-english-documentary-successor-v1-thank-r2` | `1dea774` | 2026-08-05 |
+| `codex/fff-case-digest-english-verbatim-bilingual-v1` | `2a2cb5d` | 2026-07-29 |
+| `codex/fff-case-digest-format-reset-continuity-v1` | `2e96bd3` | 2026-07-26 |
+| `codex/fff-case-digest-release-candidate-preparation-v1` | `e1eddbb` | 2026-07-31 |
+| `codex/fff-case-digest-writer-integration-v1` | `3d5cf10` | 2026-07-28 |
+| `codex/sharp-package-resolution` | `33f2b01` | 2026-12-13 |
+| `codex/workflow-control-plane-reset` | `5e5f627` | 2026-07-10 |
+
+地図の調査の枝も未統合で残る: `research/leisure-market`（`1b50128`）、`research/listening-comparison`（`6b11deb`）、`research/viewer-evidence`（`3f8df27`）。
