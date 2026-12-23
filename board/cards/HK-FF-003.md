@@ -1,7 +1,7 @@
 ---
 id: HK-FF-003
 title: 残っているテストをすべて回し、失敗の原因を分ける
-status: doing
+status: done
 device: J
 agent: codex,antigravity,haiku
 review: none
@@ -10,7 +10,7 @@ done_when: board/out/HK-FF-003.md に tests/ の全ファイルの結果と時�
 lease_hours: 2
 owner: codex@J
 claimed_at: 2026-12-23T16:32:12Z
-result:
+result: 8171530 board/out/HK-FF-003.md に全8ファイルの終了コード・通過/失敗数・実測時間を記録。54通過、失敗7件はログ合計・試験名と照合し全件分類（旧作6件、Playwright読込不可1件）。実行前後のgit差分なし。
 blocked_reason:
 question:
 serves: 探索
@@ -39,3 +39,4 @@ source: haiku-card
 - 2026-12-22T17:35:56Z add claude（docs/haiku から移した）
 - 2026-12-23T08:20:00Z serves 追加（製品の正本 docs/product-brief.md の決まり R2） claude
 - 2026-12-23T16:32:12Z take codex@J
+- 2026-12-23T16:34:45Z done codex@J
