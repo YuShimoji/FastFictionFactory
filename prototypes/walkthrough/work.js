@@ -104,6 +104,7 @@ function act(state, action, id) {
       break;
     case 'export':
       job.output = structuredClone(job.draft);
+      delete job.adopted; // 採用は書き出した中身ごとに決める。
       break;
     case 'adopt':
       job.adopted = true;

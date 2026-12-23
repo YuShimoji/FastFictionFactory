@@ -27,7 +27,7 @@ async function run(layout) {
   }
   const click = async id => {
     const target = page.locator('#' + id);
-    if (layout === 'B' && /^(scene|gap)-/.test(id)) {
+    if (layout === 'B' && /^(scene|gap)-/.test(id) && !await target.isVisible()) {
       const before = await saved();
       await page.locator('#list-').click();
       assert.deepEqual(await saved(), before);
@@ -121,6 +121,7 @@ async function run(layout) {
       assert.ok(await page.locator('.frame').isVisible());
     }
     assert.equal(await page.locator('#scene-shop').getAttribute('aria-pressed'), 'true');
+    assert.match(await read('#work-gloves'), /取得失敗/);
     await shot('06-back');
     await click('gap-coin');
     await click('apply-');
@@ -160,6 +161,8 @@ async function run(layout) {
     await shot('09-mark');
     await click('home-');
     assert.equal(await read('h1'), '作品と仕事を選ぶ');
+    assert.match(await read('#work-gloves'), /前回の続き.*硬貨音の取得/s);
+    assert.doesNotMatch(await read('#work-stars'), /前回/);
     await shot('10-jobs');
     await click('work-stars');
     await click('mark-');
@@ -196,6 +199,18 @@ async function run(layout) {
     await shot('13-preserved');
     await click('work-gloves');
     assert.deepEqual(await mark(), coinMark);
+    // 採用後に選び直しても、書き出し済みの新版は書き出し直すまで変わらない。
+    await click('draft-');
+    await click('gap-coin');
+    await click('select-single');
+    await click('get-');
+    await click('apply-');
+    assert.equal((await job()).draft.shop.sound, 'single');
+    assert.equal((await job()).output.shop.sound, 'pair');
+    await shot('14-reselected');
+    await click('export-');
+    assert.equal((await job()).output.shop.sound, 'single');
+    assert.equal((await job()).adopted, undefined);
     const completed = await saved();
     page.once('dialog', dialog => dialog.dismiss());
     await click('reset-');

@@ -12,11 +12,14 @@ function jobs() {
   return Object.entries(works).map(([id, work]) => {
     const active = !desk.state.home && id === desk.state.active;
     const job = desk.state.jobs[id];
-    const comparison = job.comparisons[job.gap];
-    const failed = comparison?.failures[comparison.selected];
+    const label = active ? '作業中' : id === desk.state.active ? '前回の続き' : '続きへ';
+    const failed = Object.entries(work.gaps).some(([gap, item]) => {
+      const comparison = job.comparisons[gap];
+      return !job.draft[item.scene].sound && comparison?.failures[comparison.selected];
+    });
     return button('work', id, `<strong>${work.title}</strong>
-      <small>${active ? '作業中' : '続きへ'} ・ ${job.mode === 'draft' && !job.output
-        ? work.job + (failed ? '（取得失敗）' : '') : modes[job.mode]}</small>`, active);
+      <small>${label} ・ ${work.job}${failed ? '（取得失敗）' : ''}</small>
+      <small>開く画面 ・ ${modes[job.mode]}</small>`, active);
   }).join('');
 }
 
@@ -85,8 +88,13 @@ function controls(view) {
       ${impact(view)}${returnLink}`;
   }
   if (returnLink) return returnLink;
-  if (use?.sound) return `<h2>硬貨音 ・ 採用後の見本</h2><p>動作の打点に合わせました。</p>
-    ${output ? compare : button('export', '', '新版を書き出す（見本）', null, 'class="primary"')}`;
+  if (use?.sound && !job.gap) {
+    const current = output && JSON.stringify(output) === JSON.stringify(job.draft);
+    return `<h2>${work.gaps[targetGap].title} ・ 採用後の見本</h2><p>動作の打点に合わせました。</p>
+      ${output && !current ? '<p>書き出した新版の後に、作業案の音を変えています。</p>' : ''}
+      ${current ? compare : button('export', '', '新版を書き出す（見本）', null, 'class="primary"')}
+      ${button('gap', targetGap, '候補を選び直す')}`;
+  }
   return choices(view);
 }
 
