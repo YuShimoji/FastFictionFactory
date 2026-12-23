@@ -1,6 +1,276 @@
 (() => {
   const dataEl = document.getElementById("preview-data");
   const focusTargetId = document.body.dataset.focusUse;
+  const projectFile = document.body.dataset.projectFile || "";
+  const bodyRevId = document.body.dataset.revisionId || "";
+  const bodySceneId = document.body.dataset.sceneId || "";
+  const isDraft = document.body.dataset.isDraft === "1";
+  const bodyBackRaw = document.body.dataset.backJson || "";
+  const pageSavedAt = document.body.dataset.savedAt || "";
+
+  // Autosave status controller
+  const saveStatusEl = document.getElementById("save-status");
+  const saveTimeEl = document.getElementById("save-time");
+  const saveDetailEl = document.getElementById("save-detail");
+  const saveRetryBtn = document.getElementById("save-retry");
+  const localRecBanner = document.getElementById("local-recovery-banner");
+  const localRecDetail = document.getElementById("local-recovery-detail");
+  const localRecApply = document.getElementById("local-recovery-apply");
+  const localRecDiscard = document.getElementById("local-recovery-discard");
+
+  const pendingKey = projectFile ? `fff.pending.${projectFile}` : "";
+  const versionLabel = saveStatusEl?.dataset.versionLabel || (isDraft ? "作業案" : "固定版");
+  let saveState = "saved";
+  let currentFocusUse = focusTargetId || "";
+  let currentPlayheadMs = 0;
+  let saveTimer = null;
+  let saveInFlight = false;
+  let queuedPayload = null;
+  let lastFailedPayload = null;
+  let localCounter = 0;
+
+  const formatClock = iso => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("ja-JP", { hour12: false });
+  };
+
+  function setSaveUI(state, { detail = "", savedAt = "" } = {}) {
+    saveState = state;
+    if (!saveStatusEl) return;
+    saveStatusEl.dataset.saveState = state;
+    if (state === "saved") {
+      saveStatusEl.textContent = `${versionLabel} ・ 保存済み`;
+      if (savedAt && saveTimeEl) saveTimeEl.textContent = formatClock(savedAt);
+      if (saveDetailEl) { saveDetailEl.hidden = true; saveDetailEl.textContent = ""; }
+      if (saveRetryBtn) saveRetryBtn.hidden = true;
+    } else if (state === "dirty") {
+      saveStatusEl.textContent = `${versionLabel} ・ 未保存`;
+      if (saveDetailEl) {
+        saveDetailEl.hidden = !detail;
+        saveDetailEl.textContent = detail || "";
+      }
+      if (saveRetryBtn) saveRetryBtn.hidden = true;
+    } else if (state === "saving") {
+      saveStatusEl.textContent = `${versionLabel} ・ 保存中…`;
+      if (saveRetryBtn) saveRetryBtn.hidden = true;
+    } else if (state === "error") {
+      saveStatusEl.textContent = `${versionLabel} ・ 保存失敗`;
+      if (saveDetailEl) {
+        saveDetailEl.hidden = false;
+        saveDetailEl.textContent = `${detail || "保存できませんでした。"}（このまま閉じると未保存分が失われる可能性があります）`;
+      }
+      if (saveRetryBtn) saveRetryBtn.hidden = false;
+    }
+  }
+
+  function writeLocalPending(patch) {
+    if (!pendingKey) return;
+    try {
+      localStorage.setItem(pendingKey, JSON.stringify({
+        baseSavedAt: document.body.dataset.savedAt || pageSavedAt,
+        savedAt: new Date().toISOString(),
+        patch,
+      }));
+    } catch { /* ignore quota errors */ }
+  }
+
+  function readLocalPending() {
+    if (!pendingKey) return null;
+    try {
+      const raw = localStorage.getItem(pendingKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearLocalPending() {
+    if (!pendingKey) return;
+    try { localStorage.removeItem(pendingKey); } catch { /* ignore */ }
+  }
+
+  function buildResumePayload(extra = {}) {
+    let back = undefined;
+    if (bodyBackRaw) {
+      try { back = JSON.parse(bodyBackRaw); } catch { back = undefined; }
+    }
+    const subPosEl = document.getElementById("subtitle-position");
+    const subFallbackEl = document.getElementById("subtitle-event-fallback");
+    return {
+      file: projectFile,
+      revisionId: bodyRevId || null,
+      sceneId: bodySceneId || null,
+      useId: currentFocusUse,
+      back,
+      playheadMs: Math.round(currentPlayheadMs),
+      subtitlePosition: subPosEl?.value || "bottom",
+      subtitleEventFallback: subFallbackEl ? Boolean(subFallbackEl.checked) : true,
+      ...extra,
+    };
+  }
+
+  async function flushAutosave(payload) {
+    if (!projectFile) return;
+    if (saveInFlight) {
+      queuedPayload = payload;
+      return;
+    }
+    saveInFlight = true;
+    const reqCounter = localCounter;
+    setSaveUI("saving");
+    try {
+      const res = await fetch("/autosave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 202 && json.pending) {
+        lastFailedPayload = payload;
+        setSaveUI("dirty", { detail: json.error || "未確定の入力のため、まだ作業案には反映されていません。" });
+      } else if (!res.ok || !json.ok) {
+        lastFailedPayload = payload;
+        setSaveUI("error", { detail: json.error || "保存に失敗しました。" });
+      } else {
+        if (json.savedAt) document.body.dataset.savedAt = json.savedAt;
+        lastFailedPayload = null;
+        if (reqCounter === localCounter && !queuedPayload) {
+          clearLocalPending();
+          setSaveUI("saved", { savedAt: json.savedAt || "" });
+        }
+      }
+    } catch {
+      lastFailedPayload = payload;
+      setSaveUI("error", { detail: "サーバーに接続できないため保存できませんでした。" });
+    } finally {
+      saveInFlight = false;
+      if (queuedPayload) {
+        const next = queuedPayload;
+        queuedPayload = null;
+        flushAutosave(next);
+      }
+    }
+  }
+
+  function scheduleAutosave({ draftPatch = null, delay = 350 } = {}) {
+    if (!projectFile) return;
+    localCounter += 1;
+    const payload = buildResumePayload(draftPatch ? { draftPatch } : {});
+    if (draftPatch) {
+      writeLocalPending(draftPatch);
+      setSaveUI("dirty", { detail: "自動保存待機中…" });
+    } else if (saveState === "saved") {
+      setSaveUI("dirty");
+    }
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      flushAutosave(payload);
+    }, delay);
+  }
+
+  saveRetryBtn?.addEventListener("click", () => {
+    const payload = lastFailedPayload || buildResumePayload();
+    flushAutosave(payload);
+  });
+
+  window.addEventListener("beforeunload", event => {
+    if (saveState === "dirty" || saveState === "saving" || saveState === "error") {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+
+  // Restore / discard browser-local unsaved draft diffs if present
+  function findFormForPatch(patch) {
+    if (!patch?.action) return null;
+    for (const form of document.querySelectorAll("form[data-autosave-action]")) {
+      if (form.dataset.autosaveAction !== patch.action) continue;
+      if ((form.dataset.sceneId || "") !== (patch.sceneId || "")) continue;
+      if (patch.action === "event-update" && (form.dataset.eventId || "") !== (patch.eventId || "")) continue;
+      if (patch.action === "use-update" && (form.dataset.useId || "") !== (patch.useId || "")) continue;
+      return form;
+    }
+    return null;
+  }
+
+  function readFormPatch(form) {
+    const fd = new FormData(form);
+    const patch = {};
+    for (const [k, v] of fd.entries()) {
+      if (["file", "back", "focusUse", "currentSceneId"].includes(k)) continue;
+      patch[k] = String(v);
+    }
+    return patch;
+  }
+
+  const pendingLocal = readLocalPending();
+  if (isDraft && pendingLocal?.patch && localRecBanner) {
+    const form = findFormForPatch(pendingLocal.patch);
+    const current = form ? readFormPatch(form) : null;
+    const differs = form && Object.keys(pendingLocal.patch).some(k => {
+      if (["action", "sceneId", "eventId", "useId"].includes(k)) return false;
+      return String(current[k] ?? "") !== String(pendingLocal.patch[k] ?? "");
+    });
+    if (differs) {
+      localRecBanner.hidden = false;
+      if (localRecDetail) {
+        localRecDetail.textContent = `控え時刻: ${formatClock(pendingLocal.savedAt)}（現在の保存内容と差分があります）`;
+      }
+      localRecApply?.addEventListener("click", () => {
+        for (const [k, v] of Object.entries(pendingLocal.patch)) {
+          const el = form.elements.namedItem(k);
+          if (el && "value" in el) el.value = String(v);
+        }
+        const details = form.closest("details");
+        if (details) details.open = true;
+        localRecBanner.hidden = true;
+        scheduleAutosave({ draftPatch: pendingLocal.patch, delay: 50 });
+      });
+      localRecDiscard?.addEventListener("click", () => {
+        clearLocalPending();
+        localRecBanner.hidden = true;
+      });
+    } else if (!pendingLocal.baseSavedAt || pendingLocal.baseSavedAt === pageSavedAt) {
+      clearLocalPending();
+    }
+  }
+
+  // Bind autosave to draft edit forms
+  if (isDraft) {
+    for (const form of document.querySelectorAll("form[data-autosave-action]")) {
+      const onChange = () => {
+        scheduleAutosave({ draftPatch: readFormPatch(form), delay: 350 });
+      };
+      form.addEventListener("input", onChange);
+      form.addEventListener("change", onChange);
+      form.addEventListener("submit", () => {
+        if (saveTimer) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        // Let native submit proceed; prevent false beforeunload prompt during intentional save.
+        saveState = "saving";
+      });
+    }
+  }
+
+  // Track focused use card selection for resume
+  for (const card of document.querySelectorAll(".use-card[data-use-id]")) {
+    const selectUse = () => {
+      const nextId = card.dataset.useId || "";
+      if (!nextId || nextId === currentFocusUse) return;
+      currentFocusUse = nextId;
+      for (const other of document.querySelectorAll(".use-card.is-focused")) other.classList.remove("is-focused");
+      card.classList.add("is-focused");
+      scheduleAutosave({ delay: 250 });
+    };
+    card.addEventListener("click", selectUse);
+    card.addEventListener("focusin", selectUse);
+  }
+
   if (focusTargetId) {
     const el = document.getElementById("use-" + focusTargetId);
     if (el) {
@@ -140,6 +410,7 @@
   }
 
   let playheadMs = Number(data.initialPlayheadMs) || 0;
+  currentPlayheadMs = playheadMs;
   let playing = false;
   let soloUseId = null;
   let rafId = null;
@@ -159,7 +430,10 @@
     subtitleWrap.classList.remove("sub-bottom", "sub-middle", "sub-top");
     subtitleWrap.classList.add("sub-" + (subPos.value || "bottom"));
   }
-  subPos?.addEventListener("change", updateSubtitlePosition);
+  subPos?.addEventListener("change", () => {
+    updateSubtitlePosition();
+    scheduleAutosave({ delay: 250 });
+  });
   updateSubtitlePosition();
 
   function renderCroppedMedia(container, mediaEl, crop) {
@@ -231,6 +505,7 @@
 
   function renderAt(ms) {
     playheadMs = Math.max(0, Math.min(totalMs, ms));
+    currentPlayheadMs = playheadMs;
     scrubber.value = String(Math.round(playheadMs));
     timecode.textContent = `${formatTime(playheadMs)} / ${formatTime(totalMs)}`;
 
@@ -351,9 +626,13 @@
   scrubber.addEventListener("input", () => {
     stopSolo();
     renderAt(Number(scrubber.value) || 0);
+    scheduleAutosave({ delay: 350 });
   });
 
-  subFallback?.addEventListener("change", () => renderAt(playheadMs));
+  subFallback?.addEventListener("change", () => {
+    renderAt(playheadMs);
+    scheduleAutosave({ delay: 250 });
+  });
 
   for (const [useId, btn] of soloButtons.entries()) {
     const audioData = audios.find(a => a.useId === useId);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -366,6 +366,206 @@ test("FF-015: 人声未着のまま編集・原典範囲・並替・省略・単
   }
 
   assert.deepEqual(httpErrors, []);
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(consoleErrors, []);
+});
+
+test("FF-016: 強制終了・書込不可・壊れた保存・旧版からの別案再開", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "fff-studio-ff016-"));
+  const library = join(cwd, "projects");
+  const shots = process.argv[2] || cwd;
+  mkdirSync(shots, { recursive: true });
+
+  let server, browser, page;
+  let allowHttpError = false;
+  const unexpectedHttpErrors = [];
+  const pageErrors = [];
+  const consoleErrors = [];
+
+  async function start() {
+    server = spawn(process.execPath, [studio], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+    const [url] = await once(server.stdout, "data");
+    browser = await chromium.launch({ channel: "msedge" });
+    page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", err => pageErrors.push(err.message));
+    page.on("response", res => {
+      if (!allowHttpError && res.status() >= 400) {
+        unexpectedHttpErrors.push(`${res.status()} ${res.url()}`);
+      }
+    });
+    page.on("console", msg => {
+      if (!allowHttpError && msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.goto(url.toString().trim());
+  }
+
+  async function stop({ force = false } = {}) {
+    await browser?.close().catch(() => {});
+    if (server?.exitCode === null && server.signalCode === null) {
+      const exited = once(server, "exit");
+      server.kill(force ? "SIGKILL" : undefined);
+      await exited;
+    }
+  }
+
+  let readOnlyFile = "";
+  t.after(async () => {
+    if (readOnlyFile) {
+      try { chmodSync(readOnlyFile, 0o644); } catch { /* ignore */ }
+    }
+    await stop();
+  });
+
+  const projectFiles = () => readdirSync(library).filter(f => f.endsWith(".json") && !f.endsWith(".recovery.json"));
+  const findByTitle = title => {
+    for (const f of projectFiles()) {
+      try {
+        const p = loadProject(join(library, f));
+        if (p.title === title) return { file: f, path: join(library, f), project: p };
+      } catch { /* skip broken */ }
+    }
+    return null;
+  };
+
+  await start();
+  // Setup: project with 2 scenes and 1 missing use in Scene A so jump + return bar works.
+  await page.getByText("＋ 新規作品").click();
+  await page.getByLabel("作品名").fill("自動保存検証");
+  await page.getByText("作成して開く").click();
+  await page.getByText("＋ 場面を追加（原典なしでも可）").click();
+  await page.locator('form:has(button:has-text("場面を追加")) input[name="title"]').fill("場面A");
+  await page.locator('form:has(button:has-text("場面を追加")) textarea[name="eventText"]').fill("最初の出来事");
+  await page.locator('form:has(button:has-text("場面を追加")) input[name="durationMs"]').fill("3000");
+  await page.getByRole("button", { name: "場面を追加" }).click();
+
+  await page.getByText("＋ 使用箇所を追加（不足・素材割当）").click();
+  await page.locator('.event-card form:has(button:has-text("使用箇所を追加")) input[name="missing"]').fill("声未着");
+  await page.getByRole("button", { name: "使用箇所を追加" }).click();
+
+  await page.getByText("＋ 場面を追加（原典なしでも可）").click();
+  await page.locator('form:has(button:has-text("場面を追加")) input[name="title"]').fill("場面B");
+  await page.locator('form:has(button:has-text("場面を追加")) textarea[name="eventText"]').fill("次の場面");
+  await page.locator('form:has(button:has-text("場面を追加")) input[name="durationMs"]').fill("2000");
+  await page.getByRole("button", { name: "場面を追加" }).click();
+
+  const origInfo = findByTitle("自動保存検証");
+  const missingUseId = origInfo.project.draft.scenes[0].uses[0].id;
+
+  // --- Case 4a: Fix a revision manually BEFORE further draft edits ---
+  await page.locator('#revisions-panel input[name="label"]').fill("初期固定");
+  await page.getByRole("button", { name: "今の作業案を版として固定" }).click();
+  await page.locator(".revision-row").getByText("初期固定").waitFor();
+  const revId = findByTitle("自動保存検証").project.revisions[0].id;
+
+  // Adopt it explicitly to ensure adoption stays intact when branching.
+  await page.locator(`[data-revision-row="${revId}"]`).getByRole("button", { name: "この版を採用" }).click();
+  await page.locator(`[data-revision-row="${revId}"]`).getByText("採用中", { exact: true }).waitFor();
+
+  // --- Case 1: Autosave + Force Kill (text edit, selection, return bar, playhead, subtitle position) ---
+  // Jump from Scene B -> missing use in Scene A (creates return bar).
+  await page.locator(".issue-item").filter({ hasText: "声未着" }).getByRole("button", { name: "該当箇所へ" }).click();
+  assert.equal(await page.locator("h1").innerText(), "場面A");
+  await page.locator(`#use-${missingUseId}.is-focused`).waitFor();
+  await page.locator(".return-bar").waitFor();
+
+  // Edit event text WITHOUT clicking submit; verify dirty -> saved transition.
+  await page.getByText("出来事の文・仮尺・間を編集").click();
+  const evTextarea = page.locator('.event-card form[data-autosave-action="event-update"] textarea[name="text"]');
+  await evTextarea.fill("自動保存された本文");
+  await page.locator('#save-status[data-save-state="dirty"]').waitFor();
+  await page.locator('#save-status[data-save-state="saved"]').waitFor();
+
+  // Adjust subtitle position and playhead and wait for autosave.
+  await page.locator("#subtitle-position").selectOption("top");
+  await page.locator("#preview-scrubber").fill("1200");
+  await page.locator("#preview-scrubber").dispatchEvent("input");
+  await page.waitForTimeout(550);
+  await page.locator('#save-status[data-save-state="saved"]').waitFor();
+
+  // Force kill server immediately!
+  await stop({ force: true });
+
+  // Restart and verify everything was restored via 続きから.
+  await start();
+  await page.locator("article").filter({ hasText: "自動保存検証" }).getByText(/続きから/).click();
+  assert.equal(await page.locator("h1").innerText(), "場面A");
+  await page.locator(".event-card p").filter({ hasText: "自動保存された本文" }).waitFor();
+  await page.locator(`#use-${missingUseId}.is-focused`).waitFor();
+  await page.locator(".return-bar").getByRole("button", { name: "← 元の場所へ戻る" }).waitFor();
+  assert.equal(await page.locator("#subtitle-position").inputValue(), "top");
+  assert.equal(Number(await page.locator("#preview-scrubber").inputValue()), 1200);
+
+  // Screenshot normal saved workspace with revisions & return bar.
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(80);
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    assert.ok(overflow.scrollWidth <= overflow.innerWidth, `overflow at ${width}: ${JSON.stringify(overflow)}`);
+    await page.screenshot({ path: join(shots, `ff016-${width}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // --- Case 2: Unwritable file -> shows 保存失敗 without overwriting, retry succeeds after unlock ---
+  const beforeReadOnlyBytes = readFileSync(origInfo.path);
+  readOnlyFile = origInfo.path;
+  chmodSync(origInfo.path, 0o444);
+  allowHttpError = true;
+  await page.getByText("出来事の文・仮尺・間を編集").click();
+  const evTextarea2 = page.locator('.event-card form[data-autosave-action="event-update"] textarea[name="text"]');
+  await evTextarea2.fill("書込不可の間の編集");
+  await page.locator('#save-status[data-save-state="error"]').waitFor();
+  await page.locator("#save-retry").waitFor();
+  assert.deepEqual(readFileSync(origInfo.path), beforeReadOnlyBytes);
+
+  // Restore permission and click Retry -> saves cleanly!
+  chmodSync(origInfo.path, 0o644);
+  readOnlyFile = "";
+  allowHttpError = false;
+  await page.locator("#save-retry").click();
+  await page.locator('#save-status[data-save-state="saved"]').waitFor();
+  assert.equal(loadProject(origInfo.path).draft.scenes[0].events[0].text, "書込不可の間の編集");
+
+  // --- Case 4b: Fork fixed old revision as a separate draft -> original draft & adoption remain intact ---
+  await page.locator(`[data-revision-row="${revId}"]`).getByRole("button", { name: "別案として開く" }).click();
+  await page.locator(".origin-banner").waitFor();
+  assert.match(await page.locator("h2").innerText(), /別案/);
+  await page.locator(".scene-card").filter({ hasText: "場面A" }).getByRole("button", { name: "場面A", exact: true }).click();
+  await page.locator(".event-card p").filter({ hasText: "最初の出来事" }).waitFor();
+
+  // Edit the branch draft via autosave.
+  await page.getByText("出来事の文・仮尺・間を編集").click();
+  await page.locator('.event-card form[data-autosave-action="event-update"] textarea[name="text"]').fill("別案で直した本文");
+  await page.locator('#save-status[data-save-state="dirty"]').waitFor();
+  await page.locator('#save-status[data-save-state="saved"]').waitFor();
+
+  // Restart and confirm BOTH the original draft AND the branch coexist cleanly!
+  await stop();
+  await start();
+  const afterBranchOrig = loadProject(origInfo.path);
+  assert.equal(afterBranchOrig.draft.scenes[0].events[0].text, "書込不可の間の編集");
+  assert.equal(afterBranchOrig.revisions[0].edit.scenes[0].events[0].text, "最初の出来事");
+  assert.equal(afterBranchOrig.adoptedRevisionId, revId);
+  const branchInfo = findByTitle(`自動保存検証（別案: 初期固定）`);
+  assert.ok(branchInfo);
+  assert.equal(branchInfo.project.draft.scenes[0].events[0].text, "別案で直した本文");
+  assert.equal(branchInfo.project.adoptedRevisionId, null);
+
+  // --- Case 3: Corrupted primary save -> never overwritten, recovers from last readable backup as separate project ---
+  await stop();
+  writeFileSync(origInfo.path, '{"format":');
+  await start();
+  const brokenCard = page.locator("article.error").filter({ hasText: origInfo.file });
+  await brokenCard.getByText(/上書き保護中/).waitFor();
+  await brokenCard.getByRole("button", { name: "最後に読める版から別案を開く" }).click();
+  await page.locator(".origin-banner").waitFor();
+  assert.match(await page.locator("h2").innerText(), /復旧版/);
+  assert.equal(readFileSync(origInfo.path, "utf8"), '{"format":');
+
+  assert.deepEqual(unexpectedHttpErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);
 });

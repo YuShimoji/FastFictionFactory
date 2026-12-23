@@ -7,6 +7,7 @@ import test from "node:test";
 import { importAsset, reviewAsset } from "../tools/fff-assets.mjs";
 import {
   buildWebVtt,
+  exportDraft,
   exportRevision,
   formatVttTimestamp,
   probeMedia,
@@ -539,4 +540,67 @@ test("preview refuses to synthesize a fake empty video when nothing is usable", 
     exportRevision(project, "r1", { outputDir: outDir, mode: "preview", name: "empty" }),
     /出力できる素材がありません/,
   );
+});
+
+test("exportDraft は書き出し時に作業案を固定版として保存し、同一内容は再利用する", async () => {
+  const dir = makeTempDir();
+  const outDir = join(dir, "out");
+  const imgPath = join(dir, "frame.png");
+  const gen = spawnSync(
+    "ffmpeg",
+    ["-y", "-f", "lavfi", "-i", "color=c=#335577:s=320x180:d=1", "-frames:v", "1", imgPath],
+    { windowsHide: true },
+  );
+  assert.equal(gen.status, 0);
+
+  const project = createProject("p-export-draft", "自動固定検証");
+  const img = await importAsset(project, imgPath, { kind: "image", source: "test-frame" });
+  reviewAsset(img, { purpose: "試写", useId: "pic1", terms: "ローカル検証用", confirmed: true, decision: "accepted" });
+  project.draft.scenes.push({
+    id: "s1",
+    title: "一場面",
+    events: [{ id: "e1", text: "導入", durationMs: 1000 }],
+    uses: [{ id: "pic1", eventId: "e1", role: "picture", assetVersionId: img.id }],
+  });
+
+  const first = await exportDraft(project, {
+    outputDir: outDir,
+    mode: "preview",
+    name: "draft-out-1",
+    settings: { width: 320, height: 180, fps: 10 },
+    record: true,
+  });
+  assert.equal(first.revisionCreated, true);
+  assert.equal(project.revisions.length, 1);
+  assert.equal(project.revisions[0].reason, "export");
+  assert.equal(first.exportRecord.revisionId, first.revisionId);
+  assert.equal(project.exports.length, 1);
+
+  // Exporting again without draft edits reuses the fixed revision.
+  const second = await exportDraft(project, {
+    outputDir: outDir,
+    mode: "preview",
+    name: "draft-out-2",
+    settings: { width: 320, height: 180, fps: 10 },
+    record: true,
+  });
+  assert.equal(second.revisionCreated, false);
+  assert.equal(second.revisionId, first.revisionId);
+  assert.equal(project.revisions.length, 1);
+  assert.equal(project.exports.length, 2);
+
+  // Changing the draft creates a new fixed revision without modifying the first.
+  project.draft.scenes[0].events[0].text = "改訂後";
+  const third = await exportDraft(project, {
+    outputDir: outDir,
+    mode: "preview",
+    name: "draft-out-3",
+    settings: { width: 320, height: 180, fps: 10 },
+    record: true,
+  });
+  assert.equal(third.revisionCreated, true);
+  assert.notEqual(third.revisionId, first.revisionId);
+  assert.equal(project.revisions.length, 2);
+  assert.equal(project.revisions[0].edit.scenes[0].events[0].text, "導入");
+  assert.equal(project.revisions[1].edit.scenes[0].events[0].text, "改訂後");
 });

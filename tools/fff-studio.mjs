@@ -9,7 +9,10 @@ import { extname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { importAsset, referenceState } from "./fff-assets.mjs";
-import { createProject, loadProject, saveProject } from "./fff-project.mjs";
+import {
+  clearRecoverySnapshot, createProject, fixRevision, forkRevisionAsDraft,
+  loadProject, loadProjectBackup, loadRecoverySnapshot, saveProject, saveRecoverySnapshot,
+} from "./fff-project.mjs";
 import { calculateTiming } from "./fff-timing.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -55,20 +58,40 @@ const MIME_TYPES = {
   ".vtt": "text/vtt; charset=utf-8",
 };
 
+const REASON_LABELS = {
+  manual: "手動固定",
+  export: "出力時固定",
+  fork: "分岐時固定",
+  recovery: "復旧時固定",
+};
+const VALID_SUB_POS = new Set(["bottom", "middle", "top"]);
+
 const escape = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const safeJson = value => JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
 const formatSec = ms => `${(ms / 1000).toFixed(1)}秒`;
 const formatRange = (s, e) => `${(s / 1000).toFixed(1)}–${(e / 1000).toFixed(1)}秒`;
+const formatClock = iso => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("ja-JP", { hour12: false });
+};
 const files = () => readdirSync(library, { withFileTypes: true })
-  .filter(entry => entry.isFile() && entry.name.endsWith(".json")).map(entry => entry.name);
+  .filter(entry => entry.isFile() && entry.name.endsWith(".json") && !entry.name.endsWith(".recovery.json"))
+  .map(entry => entry.name);
 
-function page(content, { title = "FastFictionFactory", narrow = false, focusUse = "" } = {}) {
-  const focusAttr = focusUse ? ` data-focus-use="${escape(focusUse)}"` : "";
+function page(content, { title = "FastFictionFactory", narrow = false, focusUse = "", bodyAttrs = {} } = {}) {
+  const attrs = [];
+  if (focusUse) attrs.push(`data-focus-use="${escape(focusUse)}"`);
+  for (const [k, v] of Object.entries(bodyAttrs)) {
+    if (v !== undefined && v !== null && v !== "") attrs.push(`${k}="${escape(v)}"`);
+  }
+  const attrStr = attrs.length ? " " + attrs.join(" ") : "";
   return `<!doctype html><html lang="ja"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${escape(title)} ｜ FastFictionFactory</title><link rel="stylesheet" href="/studio.css">
-    <body${focusAttr}><header><span>FastFictionFactory</span><a href="/">作品一覧</a></header>
+    <body${attrStr}><header><span>FastFictionFactory</span><a href="/">作品一覧</a></header>
     <main${narrow ? ' class="narrow"' : ""}>${content}</main>
     <script src="/studio.js" defer></script></body></html>`;
 }
@@ -90,41 +113,111 @@ function target(project, revisionId = null, sceneId = null) {
 function parseBack(raw, project) {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== "object") return null;
     const rev = parsed.revisionId === undefined ? null : parsed.revisionId;
     const sceneId = parsed.sceneId === undefined ? null : parsed.sceneId;
     const t = target(project, rev, sceneId);
     if (!t) return null;
-    const useId = typeof parsed.useId === "string" && parsed.useId.trim() ? parsed.useId.trim() : "";
+    let useId = typeof parsed.useId === "string" && parsed.useId.trim() ? parsed.useId.trim() : "";
+    if (useId && (!t.scene || !t.scene.uses.some(u => u.id === useId))) useId = "";
     return { revisionId: rev, sceneId, useId, label: t.title, version: t.version };
   } catch {
     return null;
   }
 }
 
+function serializeBack(back) {
+  if (!back) return null;
+  return { revisionId: back.revisionId, sceneId: back.sceneId, useId: back.useId || "" };
+}
+
+function safeResume(raw, project) {
+  const rev = raw?.revisionId === undefined ? null : raw.revisionId;
+  const sceneId = raw?.sceneId === undefined ? null : raw.sceneId;
+  const t = target(project, rev, sceneId);
+  if (!t) return null;
+  let useId = typeof raw?.useId === "string" && raw.useId.trim() ? raw.useId.trim() : "";
+  if (useId && (!t.scene || !t.scene.uses.some(u => u.id === useId))) useId = "";
+  const back = parseBack(raw?.back, project);
+  const playheadMs = Number.isFinite(Number(raw?.playheadMs)) && Number(raw?.playheadMs) >= 0
+    ? Math.round(Number(raw.playheadMs)) : 0;
+  const subtitlePosition = VALID_SUB_POS.has(raw?.subtitlePosition) ? raw.subtitlePosition : "bottom";
+  const subtitleEventFallback = typeof raw?.subtitleEventFallback === "boolean" ? raw.subtitleEventFallback : true;
+  return {
+    revisionId: rev,
+    sceneId,
+    useId,
+    back: serializeBack(back),
+    playheadMs,
+    subtitlePosition,
+    subtitleEventFallback,
+  };
+}
+
+function writeErrorInfo(error) {
+  const code = error?.code || "";
+  if (code === "ENOSPC") return { status: 507, code, message: "保存先の空き容量が不足しています。" };
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+    return { status: 403, code, message: "保存先へ書き込む権限がありません（読み取り専用の可能性があります）。" };
+  }
+  if (code === "EBUSY" || code === "ETXTBSY") {
+    return { status: 409, code, message: "保存ファイルが別の処理で使用中です。" };
+  }
+  if (error instanceof SyntaxError || String(error?.message || "").startsWith("Invalid project")) {
+    return { status: 409, code: "CORRUPT_FILE", message: "保存ファイルが破損しているため、上書きを中止しました。" };
+  }
+  return { status: 500, code: code || "WRITE_FAILED", message: error?.message || "保存に失敗しました。" };
+}
+
+function listBranchesFor(sourceFile, sourceProjectId) {
+  const branches = [];
+  for (const name of files()) {
+    if (name === sourceFile) continue;
+    try {
+      const p = loadProject(join(library, name));
+      if (p.origin?.file === sourceFile || p.origin?.projectId === sourceProjectId) {
+        branches.push({
+          file: name,
+          title: p.title,
+          revisionId: p.origin.revisionId,
+          revisionLabel: p.origin.revisionLabel || "",
+          createdAt: p.origin.createdAt || "",
+        });
+      }
+    } catch { /* ignore broken sibling */ }
+  }
+  return branches;
+}
+
 function workUrl(file, { use = "", back = null } = {}) {
   const params = new URLSearchParams({ file });
   if (use) params.set("use", use);
   if (back) {
-    params.set("back", JSON.stringify({
-      revisionId: back.revisionId,
-      sceneId: back.sceneId,
-      useId: back.useId || "",
-    }));
+    params.set("back", JSON.stringify(serializeBack(back)));
   }
   return "/work?" + params.toString();
 }
 
-function openButton(file, location, label, { primary = false, cls = "", focusUse = "", back = null } = {}) {
+function openButton(file, location, label, { primary = false, cls = "", focusUse = "", back = null, clearBack = false, preserveResume = false } = {}) {
   const { revisionId, sceneId } = location;
-  const backField = back ? `<input type="hidden" name="back" value="${escape(JSON.stringify(back))}">` : "";
+  const backField = back ? `<input type="hidden" name="back" value="${escape(JSON.stringify(serializeBack(back)))}">` : "";
   const focusField = focusUse ? `<input type="hidden" name="focusUse" value="${escape(focusUse)}">` : "";
+  const clearBackField = clearBack ? `<input type="hidden" name="clearBack" value="1">` : "";
+  const preserveField = preserveResume ? `<input type="hidden" name="preserveResume" value="1">` : "";
   return `<form class="inline-form" method="post" action="/open">
     <input type="hidden" name="file" value="${escape(file)}">
-    ${backField}${focusField}
+    ${backField}${focusField}${clearBackField}${preserveField}
     <button class="${primary ? "primary" : cls}" name="target"
       value="${escape(JSON.stringify({ revisionId, sceneId }))}">${escape(label)}</button></form>`;
+}
+
+function forkButton(file, revisionId, label = "別案として開く", { cls = "small" } = {}) {
+  return `<form class="inline-form" method="post" action="/revision">
+    <input type="hidden" name="file" value="${escape(file)}">
+    <input type="hidden" name="action" value="fork">
+    <input type="hidden" name="revisionId" value="${escape(revisionId)}">
+    <button class="${cls}" type="submit">${escape(label)}</button></form>`;
 }
 
 function heading(p) {
@@ -136,27 +229,65 @@ function sceneButtons(file, revisionId, edit) {
 }
 
 function choices(file, p) {
-  return [{ id: null, edit: p.draft }, ...p.revisions].map(({ id, edit }) => {
+  return [{ id: null, edit: p.draft }, ...p.revisions].map((rev) => {
+    const { id, edit } = rev;
     const list = target(p, id);
-    return `<h3>${escape(list.version)}</h3><div class="row">${openButton(file, list, "場面一覧")}
-      ${sceneButtons(file, id, edit)}</div>`;
+    const metaParts = [];
+    if (id !== null && rev.label) metaParts.push(rev.label);
+    if (id !== null && rev.reason && REASON_LABELS[rev.reason]) metaParts.push(REASON_LABELS[rev.reason]);
+    if (id !== null && p.adoptedRevisionId === id) metaParts.push("採用中");
+    const extra = metaParts.length ? ` <span class="muted">（${escape(metaParts.join("・"))}）</span>` : "";
+    const fork = id !== null ? forkButton(file, id, "別案として開く", { cls: "small" }) : "";
+    return `<h3>${escape(list.version)}${extra}</h3><div class="row">${openButton(file, list, "場面一覧")}
+      ${fork}${sceneButtons(file, id, edit)}</div>`;
   }).join("");
 }
 
 function entry(file) {
+  const fullPath = join(library, file);
   let p;
   try {
-    p = loadProject(join(library, file));
-  } catch {
+    p = loadProject(fullPath);
+  } catch (err) {
+    let backup = null;
+    try {
+      backup = loadProjectBackup(fullPath);
+    } catch { /* no readable backup */ }
+    if (backup) {
+      const bakSaved = backup.savedAt ? ` ・ 最終保存 ${escape(formatClock(backup.savedAt))}` : "";
+      return `<article class="error"><h2>保存を読み込めません</h2><p>${escape(file)}（破損・上書き保護中）</p>
+        <p class="muted">元のファイルは上書きしていません。${escape(err?.message || "")}</p>
+        <div class="recovery-inline">
+          <p><strong>最後に読める版があります:</strong> ${escape(backup.title)}（固定版 ${backup.revisions.length}件${bakSaved}）</p>
+          <form class="inline-form" method="post" action="/recovery">
+            <input type="hidden" name="file" value="${escape(file)}">
+            <input type="hidden" name="action" value="fork-backup">
+            <button class="primary small" type="submit">最後に読める版から別案を開く</button>
+          </form>
+        </div></article>`;
+    }
     return `<article class="error"><h2>保存を読み込めません</h2><p>${escape(file)}</p>
+      <p class="muted">元のファイルは上書きしていません。最後に読める控えも見つかりませんでした。</p>
       projects 内のファイルや読み取り権限を確認し、<a href="/">再読み込み</a>してください。</article>`;
   }
   const last = target(p, p.resume?.revisionId, p.resume?.sceneId);
   const output = mode => p.exports.some(item => item.mode === mode);
+  const originTag = p.origin
+    ? `<span class="badge badge-omitted">別案</span> <span class="muted">元: ${escape(p.origin.projectTitle || "")}${p.origin.revisionId ? ` / 固定版 ${escape(p.origin.revisionId)}` : "（控えから復旧）"}</span>`
+    : "";
+  const adoptedTag = p.adoptedRevisionId
+    ? ` ・ 採用中: 固定版 ${escape(p.adoptedRevisionId)}`
+    : "";
+  const hasRecovery = (() => {
+    try { loadRecoverySnapshot(fullPath); return true; } catch { return false; }
+  })();
+  const savedLabel = p.savedAt ? `（${formatClock(p.savedAt)}）` : "";
   return `<article tabindex="-1" id="${escape(file)}"><div class="row spread"><div>${heading(p)}
-    <p>${output("final") ? "出力済み" : "未出力"} ・ ${output("preview") ? "試写あり" : "試写なし"}</p></div>
-    <div>${last ? `<p>${escape(last.version)} ・ 保存済み</p>
-      ${openButton(file, last, "続きから　" + last.title, { primary: true })}` :
+    ${originTag ? `<p>${originTag}</p>` : ""}
+    <p>${output("final") ? "出力済み" : "未出力"} ・ ${output("preview") ? "試写あり" : "試写なし"}${adoptedTag}</p>
+    ${hasRecovery ? `<p><span class="badge badge-placeholder">復旧候補あり</span> 未反映の入力控えが残っています</p>` : ""}</div>
+    <div>${last ? `<p>${escape(last.version)} ・ 保存済み${escape(savedLabel)}</p>
+      ${openButton(file, last, "続きから　" + last.title, { primary: true, preserveResume: true })}` :
       "前回の対象が見つかりません。別の仕事を選んでください。"}</div></div>
     <details><summary>別の仕事を選ぶ</summary>${choices(file, p)}</details></article>`;
 }
@@ -184,8 +315,9 @@ function optionalInt(raw, label, { min = 0 } = {}) {
 }
 
 function optionalCrop(data) {
+  const get = k => typeof data.get === "function" ? data.get(k) : data[k];
   const keys = ["cropX", "cropY", "cropWidth", "cropHeight"];
-  const raw = keys.map(k => String(data.get(k) ?? "").trim());
+  const raw = keys.map(k => String(get(k) ?? "").trim());
   if (raw.every(v => !v)) return undefined;
   if (raw.some(v => !v)) throw new RangeError("切り抜きは x, y, 幅, 高さ の4つをすべて入力してください。");
   const [x, y, width, height] = raw.map(Number);
@@ -345,7 +477,7 @@ function readSourceText(edit, assetsById) {
   }
 }
 
-function buildPreviewData(file, edit, timing, assetsById, refStates, activeSceneId) {
+function buildPreviewData(file, edit, timing, assetsById, refStates, activeSceneId, resume = null) {
   const placementMap = new Map(timing.placements.map(p => [p.useId, p]));
   const eventMap = new Map(timing.events.map(e => [e.eventId, e]));
   const sceneTimingMap = new Map(timing.scenes.map(s => [s.sceneId, s]));
@@ -430,9 +562,14 @@ function buildPreviewData(file, edit, timing, assetsById, refStates, activeScene
   visuals.sort((a, b) => a.startMs - b.startMs);
   audios.sort((a, b) => a.startMs - b.startMs);
   const initialScene = activeSceneId ? sceneTimingMap.get(activeSceneId) : null;
+  const savedPlayhead = Number.isFinite(Number(resume?.playheadMs)) && Number(resume?.playheadMs) >= 0
+    ? Math.min(timing.durationMs, Math.round(Number(resume.playheadMs))) : null;
+  const initialPlayheadMs = savedPlayhead !== null ? savedPlayhead : (initialScene ? initialScene.startMs : 0);
   return {
     file, durationMs: timing.durationMs,
-    initialPlayheadMs: initialScene ? initialScene.startMs : 0,
+    initialPlayheadMs,
+    subtitlePosition: VALID_SUB_POS.has(resume?.subtitlePosition) ? resume.subtitlePosition : "bottom",
+    subtitleEventFallback: typeof resume?.subtitleEventFallback === "boolean" ? resume.subtitleEventFallback : true,
     scenes: timing.scenes.map(s => ({
       sceneId: s.sceneId,
       title: edit.scenes.find(x => x.id === s.sceneId)?.title ?? s.sceneId,
@@ -503,7 +640,7 @@ function renderUseEditor(file, edit, scene, use, {
   const editorBody = isDraft ? `<details${focusUse === use.id ? " open" : ""}>
     <summary>${use.assetVersionId === null ? "素材を割り当てる・編集" : "この一箇所を編集"}</summary>
     <p class="scope-note">変更はこの一箇所（<span class="mono">${escape(use.id)}</span>）だけに適用されます。</p>
-    <form method="post" action="/edit">
+    <form method="post" action="/edit" data-autosave-action="use-update" data-scene-id="${escape(scene.id)}" data-use-id="${escape(use.id)}">
       ${renderEditHidden(file, use.id, back, scene.id)}
       <input type="hidden" name="action" value="use-update">
       <input type="hidden" name="sceneId" value="${escape(scene.id)}">
@@ -562,7 +699,7 @@ function renderUseEditor(file, edit, scene, use, {
     </form>
   </details>` : "";
 
-  return `<div class="${classes.join(" ")}" id="use-${escape(use.id)}" tabindex="-1">
+  return `<div class="${classes.join(" ")}" id="use-${escape(use.id)}" data-use-id="${escape(use.id)}" tabindex="-1">
     <div class="row spread">
       <div><strong>${escape(ROLE_LABELS[use.role] ?? use.role)}</strong> ${badges.join(" ")}</div>
       <span class="scene-meta">${escape(interval)}</span>
@@ -737,6 +874,8 @@ function renderStage(previewData) {
     </div>`;
   }).join("");
 
+  const subPos = previewData.subtitlePosition || "bottom";
+  const subFallbackChecked = previewData.subtitleEventFallback !== false ? " checked" : "";
   return `<section class="panel">
     <div class="row spread">
       <h3>プレビュー</h3>
@@ -744,7 +883,7 @@ function renderStage(previewData) {
     </div>
     <div class="preview-frame">
       <div id="preview-visual" class="preview-visual"></div>
-      <div id="preview-subtitle" class="preview-subtitle sub-bottom"><span id="preview-subtitle-text"></span></div>
+      <div id="preview-subtitle" class="preview-subtitle sub-${escape(subPos)}"><span id="preview-subtitle-text"></span></div>
     </div>
     <div class="transport">
       <div class="row">
@@ -753,12 +892,12 @@ function renderStage(previewData) {
         <span class="timecode" id="preview-timecode">00:00.0 / 00:00.0</span>
         <label class="inline-check">字幕位置
           <select id="subtitle-position" style="width:auto; display:inline-block; margin:0 0 0 4px;">
-            <option value="bottom" selected>下部</option>
-            <option value="middle">中央</option>
-            <option value="top">上部</option>
+            <option value="bottom"${subPos === "bottom" ? " selected" : ""}>下部</option>
+            <option value="middle"${subPos === "middle" ? " selected" : ""}>中央</option>
+            <option value="top"${subPos === "top" ? " selected" : ""}>上部</option>
           </select>
         </label>
-        <label class="inline-check"><input type="checkbox" id="subtitle-event-fallback" checked>出来事の文を字幕確認</label>
+        <label class="inline-check"><input type="checkbox" id="subtitle-event-fallback"${subFallbackChecked}>出来事の文を字幕確認</label>
       </div>
       <input type="range" id="preview-scrubber" min="0" max="${previewData.durationMs}" value="${previewData.initialPlayheadMs}" step="50" aria-label="再生位置">
     </div>
@@ -780,7 +919,7 @@ function renderInspector(file, edit, scene, {
 
   const sceneHeaderControls = isDraft ? `<details class="boxed">
     <summary>場面名・開始固定・省略を編集</summary>
-    <form method="post" action="/edit">
+    <form method="post" action="/edit" data-autosave-action="scene-rename" data-scene-id="${escape(scene.id)}">
       ${renderEditHidden(file, "", back, scene.id)}
       <input type="hidden" name="action" value="scene-rename">
       <input type="hidden" name="sceneId" value="${escape(scene.id)}">
@@ -830,7 +969,7 @@ function renderInspector(file, edit, scene, {
 
     const editEventHtml = isDraft ? `<details>
       <summary>出来事の文・仮尺・間を編集</summary>
-      <form method="post" action="/edit">
+      <form method="post" action="/edit" data-autosave-action="event-update" data-scene-id="${escape(scene.id)}" data-event-id="${escape(ev.id)}">
         ${renderEditHidden(file, "", back, scene.id)}
         <input type="hidden" name="action" value="event-update">
         <input type="hidden" name="sceneId" value="${escape(scene.id)}">
@@ -901,8 +1040,68 @@ function renderInspector(file, edit, scene, {
   </aside>`;
 }
 
+function renderRevisionsPanel(file, project, isDraft, currentSceneId, back, focusUse) {
+  const branches = listBranchesFor(file, project.id);
+  const adoptedLabel = project.adoptedRevisionId
+    ? `固定版 ${escape(project.adoptedRevisionId)}`
+    : "なし（明示採用のみ）";
+  const fixForm = isDraft ? `<form method="post" action="/revision" class="fix-revision-form">
+    ${renderEditHidden(file, focusUse, back, currentSceneId)}
+    <input type="hidden" name="action" value="fix">
+    <div class="grid-2">
+      <label>版のラベル（任意）<input name="label" maxlength="80" placeholder="例: 初稿・泉の画角修正前"></label>
+      <label>メモ（任意）<input name="note" maxlength="200" placeholder="残す理由"></label>
+    </div>
+    <button class="primary small" type="submit">今の作業案を版として固定</button>
+  </form>` : "";
+
+  const revRows = [...project.revisions].reverse().map(rev => {
+    const isAdopted = project.adoptedRevisionId === rev.id;
+    const reasonBadge = rev.reason && REASON_LABELS[rev.reason]
+      ? `<span class="badge badge-omitted">${escape(REASON_LABELS[rev.reason])}</span>` : "";
+    const adoptBadge = isAdopted ? `<span class="badge badge-ok">採用中</span>` : "";
+    const ts = rev.createdAt ? `<span class="scene-meta">${escape(formatClock(rev.createdAt))}</span>` : "";
+    const adoptBtn = isAdopted ? "" : `<form class="inline-form" method="post" action="/revision">
+      ${renderEditHidden(file, focusUse, back, currentSceneId)}
+      <input type="hidden" name="action" value="adopt">
+      <input type="hidden" name="revisionId" value="${escape(rev.id)}">
+      <button class="small" type="submit">この版を採用</button></form>`;
+    return `<div class="revision-row" data-revision-row="${escape(rev.id)}">
+      <div>
+        <strong>固定版 ${escape(rev.id)}</strong>${rev.label ? ` ・ ${escape(rev.label)}` : ""}
+        ${reasonBadge} ${adoptBadge} ${ts}
+        <div class="muted">場面 ${rev.edit.scenes.length}件${rev.note ? ` ・ ${escape(rev.note)}` : ""}</div>
+      </div>
+      <div class="row">
+        ${openButton(file, { revisionId: rev.id, sceneId: currentSceneId && rev.edit.scenes.some(s => s.id === currentSceneId) ? currentSceneId : null }, "読取専用で開く", { cls: "small" })}
+        ${forkButton(file, rev.id, "別案として開く", { cls: "small" })}
+        ${adoptBtn}
+      </div>
+    </div>`;
+  }).join("");
+
+  const branchRows = branches.length ? `<div class="branch-list">
+    <h4>この作品から開いた別案（${branches.length}件）</h4>
+    ${branches.map(b => `<div class="row spread revision-row">
+      <div><strong>${escape(b.title)}</strong> <span class="muted">（元: 固定版 ${escape(b.revisionId || "-")}）</span></div>
+      <a class="button-link small" href="${escape(workUrl(b.file))}">別案を開く</a>
+    </div>`).join("")}
+  </div>` : "";
+
+  return `<section class="panel" id="revisions-panel">
+    <div class="row spread">
+      <h3>版と採用（固定版 ${project.revisions.length}件）</h3>
+      <span class="muted">採用中: <strong>${adoptedLabel}</strong></span>
+    </div>
+    ${fixForm}
+    <div class="revision-list">${revRows || '<p class="muted">まだ固定版はありません。残したい時点や出力前に版を固定できます。</p>'}</div>
+    ${branchRows}
+  </section>`;
+}
+
 async function workspace(file, p, { focusUse = "", back = null } = {}) {
-  const last = target(p, p.resume?.revisionId, p.resume?.sceneId);
+  const resume = safeResume(p.resume, p);
+  const last = target(p, resume?.revisionId, resume?.sceneId);
   if (!last) throw Error("Missing target");
   const { edit, scene, version, revisionId } = last;
   const isDraft = revisionId === null;
@@ -911,37 +1110,97 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
   const refStates = await loadRefStates(assets);
   const timing = calculateTiming(edit);
   const issues = collectIssues(edit, timing, assetsById, refStates);
-  const previewData = buildPreviewData(file, edit, timing, assetsById, refStates, scene?.id ?? null);
+  const previewData = buildPreviewData(file, edit, timing, assetsById, refStates, scene?.id ?? null, resume);
+
+  let recovery = null;
+  try {
+    recovery = loadRecoverySnapshot(join(library, file));
+  } catch { /* none */ }
+  const recoveryBanner = recovery ? `<div class="recovery-banner" id="server-recovery-banner">
+    <div>
+      <strong>異常終了または未確定の入力候補があります</strong>
+      <p class="muted">控え時刻: ${escape(formatClock(recovery.savedAt))} ・ 項目 ${Object.keys(recovery.fields || {}).length}件（${escape(recovery.reason || "未反映の入力")}）</p>
+    </div>
+    <div class="row">
+      <form class="inline-form" method="post" action="/recovery">
+        <input type="hidden" name="file" value="${escape(file)}">
+        <input type="hidden" name="action" value="fork-recovery">
+        <button class="primary small" type="submit">復旧候補から別案を開く</button>
+      </form>
+      <form class="inline-form" method="post" action="/recovery">
+        <input type="hidden" name="file" value="${escape(file)}">
+        <input type="hidden" name="action" value="discard-recovery">
+        <button class="small" type="submit">復旧候補を破棄</button>
+      </form>
+    </div>
+  </div>` : "";
+
+  const originBanner = p.origin ? `<div class="origin-banner">
+    <span>別案として作業中（元: <strong>${escape(p.origin.projectTitle || "")}</strong>${p.origin.revisionId ? ` / 固定版 ${escape(p.origin.revisionId)}` : " / 最後の控え"}）</span>
+    ${p.origin.file && files().includes(p.origin.file) ? `<a href="${escape(workUrl(p.origin.file))}">元の作品を開く</a>` : ""}
+  </div>` : "";
 
   const returnBar = back ? `<div class="return-bar">
     <span>移動元: <strong>${escape(back.label)}</strong>（${escape(back.version)}）</span>
     ${openButton(file, { revisionId: back.revisionId, sceneId: back.sceneId }, "← 元の場所へ戻る", {
-      primary: true, focusUse: back.useId,
+      primary: true, focusUse: back.useId, clearBack: true,
     })}
   </div>` : "";
 
+  const savedClock = formatClock(p.savedAt);
   const top = `<div class="work-top">
     <div>
       <a href="/#${encodeURIComponent(file)}">← 作品一覧に戻る</a>
       ${heading(p)}
     </div>
     <div class="stack" style="align-items:flex-end">
-      <p>${escape(version)} ・ 保存済み</p>
+      <div class="row">
+        <span id="save-status" class="save-status" data-save-state="saved" data-version-label="${escape(version)}" role="status" aria-live="polite">${escape(version)} ・ 保存済み</span>
+        <span id="save-time" class="scene-meta">${savedClock ? escape(savedClock) : ""}</span>
+        <button type="button" id="save-retry" class="small" hidden>再試行</button>
+      </div>
+      <p id="save-detail" class="save-detail" hidden></p>
       ${scene ? openButton(file, { revisionId, sceneId: null }, "場面一覧に戻る", { cls: "small" }) : ""}
     </div>
   </div>
-  ${!isDraft ? `<div class="notice">固定版を表示中（読み取り専用）。編集する場合は作品一覧から「作業案」を開いてください。</div>` : ""}
+  ${originBanner}
+  ${recoveryBanner}
+  <div id="local-recovery-banner" class="recovery-banner" hidden>
+    <div>
+      <strong>未保存の入力がブラウザ内に残っています</strong>
+      <p class="muted" id="local-recovery-detail"></p>
+    </div>
+    <div class="row">
+      <button type="button" class="primary small" id="local-recovery-apply">入力欄へ戻して保存</button>
+      <button type="button" class="small" id="local-recovery-discard">破棄</button>
+    </div>
+  </div>
+  ${!isDraft ? `<div class="notice row spread">
+    <span>固定版を表示中（読み取り専用）。今の作業案を変えずに別案で編集できます。</span>
+    ${forkButton(file, revisionId, "この固定版から別案を開く", { cls: "primary small" })}
+  </div>` : ""}
   ${returnBar}
   ${renderIssuesBar(file, revisionId, issues, scene?.id ?? null, focusUse)}`;
+
+  const bodyAttrs = {
+    "data-project-file": file,
+    "data-saved-at": p.savedAt || "",
+    "data-revision-id": revisionId === null ? "" : revisionId,
+    "data-scene-id": scene?.id ?? "",
+    "data-is-draft": isDraft ? "1" : "0",
+    "data-back-json": back ? JSON.stringify(serializeBack(back)) : "",
+  };
 
   if (!scene) {
     return {
       title: p.title,
       focusUse,
+      bodyAttrs,
       html: `${top}
         <h1>場面一覧</h1>
         ${renderSceneStrip(file, edit, revisionId, null, timing, issues, isDraft, back)}
         ${renderStage(previewData)}
+        ${renderRevisionsPanel(file, p, isDraft, null, back, focusUse)}
         ${renderAddAndSourcePanels(file, edit, assetsById, isDraft, null, back)}`,
     };
   }
@@ -949,6 +1208,7 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
   return {
     title: `${scene.title} - ${p.title}`,
     focusUse,
+    bodyAttrs,
     html: `${top}
       <div class="workspace-grid">
         <div class="stage-col">${renderStage(previewData)}</div>
@@ -957,26 +1217,28 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
         })}</div>
       </div>
       ${renderSceneStrip(file, edit, revisionId, scene.id, timing, issues, isDraft, back)}
+      ${renderRevisionsPanel(file, p, isDraft, scene.id, back, focusUse)}
       ${renderAddAndSourcePanels(file, edit, assetsById, isDraft, scene.id, back)}`,
   };
 }
 
 function applyEditAction(project, data) {
+  const get = key => typeof data.get === "function" ? data.get(key) : data[key];
   const edit = project.draft;
-  const action = data.get("action");
-  const sceneId = data.get("sceneId");
+  const action = get("action");
+  const sceneId = get("sceneId");
   const scene = sceneId ? edit.scenes.find(s => s.id === sceneId) : null;
   const findEvent = id => scene?.events.find(e => e.id === id);
   const findUse = id => scene?.uses.find(u => u.id === id);
-  let nextSceneId = data.get("currentSceneId") || sceneId || null;
+  let nextSceneId = get("currentSceneId") || sceneId || null;
   let nextFocusUse = "";
 
   if (action === "scene-add") {
-    const title = String(data.get("title") ?? "").trim();
+    const title = String(get("title") ?? "").trim();
     if (!title) throw new RangeError("場面名を入力してください。");
     const newScene = { id: "s-" + randomUUID().slice(0, 8), title, events: [], uses: [] };
-    const eventText = String(data.get("eventText") ?? "").trim();
-    const durationMs = optionalInt(data.get("durationMs"), "仮尺", { min: 1 });
+    const eventText = String(get("eventText") ?? "").trim();
+    const durationMs = optionalInt(get("durationMs"), "仮尺", { min: 1 });
     if (eventText) {
       const ev = { id: "e-" + randomUUID().slice(0, 8), text: eventText };
       if (durationMs !== undefined) ev.durationMs = durationMs;
@@ -989,14 +1251,14 @@ function applyEditAction(project, data) {
     const asset = project.assetVersions.find(a => a.id === edit.sourceVersionId);
     if (!asset) throw new RangeError("原典の参照が見つかりません。");
     const fullText = readFileSync(asset.path, "utf8");
-    const start = optionalInt(data.get("sourceStart"), "開始位置", { min: 0 });
-    const end = optionalInt(data.get("sourceEnd"), "終了位置", { min: 1 });
+    const start = optionalInt(get("sourceStart"), "開始位置", { min: 0 });
+    const end = optionalInt(get("sourceEnd"), "終了位置", { min: 1 });
     if (start === undefined || end === undefined || end <= start || end > fullText.length) {
       throw new RangeError("原典の範囲が不正です。");
     }
     const excerpt = fullText.slice(start, end).trim();
     if (!excerpt) throw new RangeError("選んだ範囲が空です。");
-    const title = String(data.get("title") ?? "").trim() || excerpt.replace(/\s+/g, " ").slice(0, 20);
+    const title = String(get("title") ?? "").trim() || excerpt.replace(/\s+/g, " ").slice(0, 20);
     const newScene = {
       id: "s-" + randomUUID().slice(0, 8),
       title,
@@ -1007,16 +1269,16 @@ function applyEditAction(project, data) {
     nextSceneId = newScene.id;
   } else if (action === "scene-rename") {
     if (!scene) throw new RangeError("場面が見つかりません。");
-    const title = String(data.get("title") ?? "").trim();
+    const title = String(get("title") ?? "").trim();
     if (!title) throw new RangeError("場面名を入力してください。");
     scene.title = title;
-    const fixedStartMs = optionalInt(data.get("fixedStartMs"), "開始固定", { min: 0 });
+    const fixedStartMs = optionalInt(get("fixedStartMs"), "開始固定", { min: 0 });
     if (fixedStartMs === undefined) delete scene.fixedStartMs;
     else scene.fixedStartMs = fixedStartMs;
   } else if (action === "scene-move") {
     const idx = edit.scenes.findIndex(s => s.id === sceneId);
     if (idx < 0) throw new RangeError("場面が見つかりません。");
-    const swap = data.get("dir") === "up" ? idx - 1 : idx + 1;
+    const swap = get("dir") === "up" ? idx - 1 : idx + 1;
     if (swap >= 0 && swap < edit.scenes.length) {
       [edit.scenes[idx], edit.scenes[swap]] = [edit.scenes[swap], edit.scenes[idx]];
     }
@@ -1026,59 +1288,59 @@ function applyEditAction(project, data) {
     else scene.omitted = true;
   } else if (action === "event-add") {
     if (!scene) throw new RangeError("場面が見つかりません。");
-    const text = String(data.get("text") ?? "").trim();
+    const text = String(get("text") ?? "").trim();
     if (!text) throw new RangeError("本文を入力してください。");
     const ev = { id: "e-" + randomUUID().slice(0, 8), text };
-    const durationMs = optionalInt(data.get("durationMs"), "仮尺", { min: 1 });
-    const fixedPauseMs = optionalInt(data.get("fixedPauseMs"), "固定の間", { min: 0 });
+    const durationMs = optionalInt(get("durationMs"), "仮尺", { min: 1 });
+    const fixedPauseMs = optionalInt(get("fixedPauseMs"), "固定の間", { min: 0 });
     if (durationMs !== undefined) ev.durationMs = durationMs;
     if (fixedPauseMs !== undefined) ev.fixedPauseMs = fixedPauseMs;
     scene.events.push(ev);
   } else if (action === "event-update") {
-    const ev = findEvent(data.get("eventId"));
+    const ev = findEvent(get("eventId"));
     if (!ev) throw new RangeError("出来事が見つかりません。");
-    const text = String(data.get("text") ?? "").trim();
+    const text = String(get("text") ?? "").trim();
     if (!text) throw new RangeError("本文を入力してください。");
     ev.text = text;
-    const durationMs = optionalInt(data.get("durationMs"), "仮尺", { min: 1 });
-    const fixedPauseMs = optionalInt(data.get("fixedPauseMs"), "固定の間", { min: 0 });
+    const durationMs = optionalInt(get("durationMs"), "仮尺", { min: 1 });
+    const fixedPauseMs = optionalInt(get("fixedPauseMs"), "固定の間", { min: 0 });
     if (durationMs === undefined) delete ev.durationMs; else ev.durationMs = durationMs;
     if (fixedPauseMs === undefined) delete ev.fixedPauseMs; else ev.fixedPauseMs = fixedPauseMs;
   } else if (action === "event-delete") {
     if (!scene) throw new RangeError("場面が見つかりません。");
-    const eventId = data.get("eventId");
+    const eventId = get("eventId");
     scene.events = scene.events.filter(e => e.id !== eventId);
     scene.uses = scene.uses.filter(u => u.eventId !== eventId);
   } else if (action === "use-add") {
-    if (!scene || !findEvent(data.get("eventId"))) throw new RangeError("出来事が見つかりません。");
-    const role = String(data.get("role") ?? "").trim();
+    if (!scene || !findEvent(get("eventId"))) throw new RangeError("出来事が見つかりません。");
+    const role = String(get("role") ?? "").trim();
     if (!ROLE_LABELS[role]) throw new RangeError("役割が不正です。");
-    const mode = data.get("mode") || "missing";
-    const use = { id: "u-" + randomUUID().slice(0, 8), eventId: data.get("eventId"), role };
+    const mode = get("mode") || "missing";
+    const use = { id: "u-" + randomUUID().slice(0, 8), eventId: get("eventId"), role };
     if (mode === "asset") {
-      const assetVersionId = String(data.get("assetVersionId") ?? "").trim();
+      const assetVersionId = String(get("assetVersionId") ?? "").trim();
       if (!project.assetVersions.some(a => a.id === assetVersionId)) {
         throw new RangeError("割り当てる素材が見つかりません。先にファイルを取り込んでください。");
       }
       use.assetVersionId = assetVersionId;
     } else {
       use.assetVersionId = null;
-      use.missing = String(data.get("missing") ?? "").trim() || "未着";
+      use.missing = String(get("missing") ?? "").trim() || "未着";
     }
-    const durationMs = optionalInt(data.get("durationMs"), "尺", { min: 1 });
+    const durationMs = optionalInt(get("durationMs"), "尺", { min: 1 });
     if (durationMs !== undefined) use.durationMs = durationMs;
     scene.uses.push(use);
     nextFocusUse = use.id;
   } else if (action === "use-update") {
     // Strictly mutate this single use object only; other uses referencing the same asset stay intact.
-    const use = findUse(data.get("useId"));
+    const use = findUse(get("useId"));
     if (!use) throw new RangeError("使用箇所が見つかりません。");
-    const role = String(data.get("role") ?? "").trim();
+    const role = String(get("role") ?? "").trim();
     if (!ROLE_LABELS[role]) throw new RangeError("役割が不正です。");
     use.role = role;
-    const mode = data.get("mode") || "missing";
+    const mode = get("mode") || "missing";
     if (mode === "asset") {
-      const assetVersionId = String(data.get("assetVersionId") ?? "").trim();
+      const assetVersionId = String(get("assetVersionId") ?? "").trim();
       if (!project.assetVersions.some(a => a.id === assetVersionId)) {
         throw new RangeError("割り当てる素材が見つかりません。");
       }
@@ -1086,16 +1348,16 @@ function applyEditAction(project, data) {
       delete use.missing;
     } else {
       use.assetVersionId = null;
-      use.missing = String(data.get("missing") ?? "").trim() || "未着";
+      use.missing = String(get("missing") ?? "").trim() || "未着";
     }
     for (const [field, label, min] of [
       ["durationMs", "尺", 1], ["hitMs", "打点", 0], ["cueOffsetMs", "合図のずれ", 0],
     ]) {
-      const val = optionalInt(data.get(field), label, { min });
+      const val = optionalInt(get(field), label, { min });
       if (val === undefined) delete use[field]; else use[field] = val;
     }
-    const inMs = optionalInt(data.get("inMs"), "inMs", { min: 0 });
-    const outMs = optionalInt(data.get("outMs"), "outMs", { min: 1 });
+    const inMs = optionalInt(get("inMs"), "inMs", { min: 0 });
+    const outMs = optionalInt(get("outMs"), "outMs", { min: 1 });
     if (inMs === undefined && outMs === undefined) {
       delete use.inMs; delete use.outMs;
     } else if (inMs === undefined || outMs === undefined || outMs <= inMs) {
@@ -1103,7 +1365,7 @@ function applyEditAction(project, data) {
     } else {
       use.inMs = inMs; use.outMs = outMs;
     }
-    const cueEventId = String(data.get("cueEventId") ?? "").trim();
+    const cueEventId = String(get("cueEventId") ?? "").trim();
     if (!cueEventId) delete use.cueEventId; else use.cueEventId = cueEventId;
     if (VISUAL_ROLES.has(role)) {
       const crop = optionalCrop(data);
@@ -1114,7 +1376,7 @@ function applyEditAction(project, data) {
     nextFocusUse = use.id;
   } else if (action === "use-delete") {
     if (!scene) throw new RangeError("場面が見つかりません。");
-    scene.uses = scene.uses.filter(u => u.id !== data.get("useId"));
+    scene.uses = scene.uses.filter(u => u.id !== get("useId"));
   } else {
     throw new RangeError("不明な操作です。");
   }
@@ -1174,6 +1436,7 @@ function serveMedia(req, res, filePath) {
 const server = createServer(async (req, res) => {
   const host = "127.0.0.1:" + server.address().port;
   const origin = "http://" + host;
+  let activeFile = "";
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Security-Policy",
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
@@ -1246,8 +1509,9 @@ const server = createServer(async (req, res) => {
         if (decode("x-set-source-text") === "1" && kind === "text") {
           project.draft.sourceVersionId = asset.id;
         }
+        project.savedAt = new Date().toISOString();
         saveProject(join(library, file), project);
-        return res.end(JSON.stringify({ ok: true, assetId: asset.id, durationMs: durationMs ?? null }));
+        return res.end(JSON.stringify({ ok: true, assetId: asset.id, durationMs: durationMs ?? null, savedAt: project.savedAt }));
       } catch (err) {
         return res.writeHead(400).end(JSON.stringify({ error: err.message || "取り込みに失敗しました。" }));
       } finally {
@@ -1255,10 +1519,106 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    if (route === "POST /autosave") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      let rawBody = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) {
+        rawBody += chunk;
+        if (rawBody.length > 1024 * 1024) {
+          return res.writeHead(413).end(JSON.stringify({ ok: false, error: "データが大きすぎます。" }));
+        }
+      }
+      let payload;
+      try {
+        payload = JSON.parse(rawBody);
+      } catch {
+        return res.writeHead(400).end(JSON.stringify({ ok: false, error: "JSON形式が不正です。" }));
+      }
+      const file = payload?.file;
+      if (!files().includes(file)) {
+        return res.writeHead(404).end(JSON.stringify({ ok: false, error: "作品が見つかりません。" }));
+      }
+      const fullPath = join(library, file);
+      let project;
+      try {
+        project = loadProject(fullPath);
+      } catch (err) {
+        const info = writeErrorInfo(err);
+        return res.writeHead(info.status).end(JSON.stringify({ ok: false, code: info.code, error: info.message }));
+      }
+      const isDraftView = payload.revisionId === undefined || payload.revisionId === null || payload.revisionId === "";
+      const targetRev = isDraftView ? null : String(payload.revisionId);
+      const targetScene = payload.sceneId === undefined || payload.sceneId === null || payload.sceneId === ""
+        ? null : String(payload.sceneId);
+      if (target(project, targetRev, targetScene)) {
+        const nextResume = safeResume({
+          revisionId: targetRev,
+          sceneId: targetScene,
+          useId: payload.useId !== undefined ? payload.useId : project.resume?.useId,
+          back: payload.back !== undefined ? payload.back : project.resume?.back,
+          playheadMs: payload.playheadMs !== undefined ? payload.playheadMs : project.resume?.playheadMs,
+          subtitlePosition: payload.subtitlePosition !== undefined ? payload.subtitlePosition : project.resume?.subtitlePosition,
+          subtitleEventFallback: payload.subtitleEventFallback !== undefined
+            ? payload.subtitleEventFallback : project.resume?.subtitleEventFallback,
+        }, project);
+        if (nextResume) project.resume = nextResume;
+      }
+
+      if (payload.draftPatch && typeof payload.draftPatch === "object") {
+        if (!isDraftView) {
+          return res.writeHead(400).end(JSON.stringify({
+            ok: false, error: "固定版は編集できません。別案を開いて編集してください。",
+          }));
+        }
+        const patchAction = payload.draftPatch.action;
+        if (!["scene-rename", "event-update", "use-update"].includes(patchAction)) {
+          return res.writeHead(400).end(JSON.stringify({ ok: false, error: "自動保存できない操作です。" }));
+        }
+        try {
+          applyEditAction(project, payload.draftPatch);
+        } catch (err) {
+          const snapshot = {
+            format: "fff.recovery.v1",
+            projectId: project.id,
+            savedAt: new Date().toISOString(),
+            baseSavedAt: project.savedAt || "",
+            reason: err.message || "未確定の入力",
+            fields: payload.draftPatch,
+          };
+          let recoverySaved = false;
+          try {
+            saveRecoverySnapshot(fullPath, snapshot);
+            recoverySaved = true;
+          } catch { /* ignore if disk unwritable */ }
+          return res.writeHead(202).end(JSON.stringify({
+            ok: false,
+            pending: true,
+            recoverySaved,
+            error: err.message || "入力が未確定のため控えに保存しました。",
+          }));
+        }
+      }
+
+      try {
+        project.savedAt = new Date().toISOString();
+        saveProject(fullPath, project);
+        if (payload.draftPatch && payload.clearRecovery !== false) {
+          clearRecoverySnapshot(fullPath);
+        }
+        return res.end(JSON.stringify({ ok: true, savedAt: project.savedAt, resume: project.resume }));
+      } catch (err) {
+        const info = writeErrorInfo(err);
+        return res.writeHead(info.status).end(JSON.stringify({ ok: false, code: info.code, error: info.message }));
+      }
+    }
+
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (route === "GET /") return res.end(page(home(), { title: "作品一覧", narrow: true }));
     if (route === "GET /new") return res.end(page(newProject, { title: "新規作品", narrow: true }));
-    if (!["POST /new", "POST /open", "POST /edit", "GET /work"].includes(route)) return res.writeHead(404).end();
+    if (!["POST /new", "POST /open", "POST /edit", "POST /revision", "POST /recovery", "GET /work"].includes(route)) {
+      return res.writeHead(404).end();
+    }
 
     let body = "";
     if (req.method === "POST") {
@@ -1274,27 +1634,178 @@ const server = createServer(async (req, res) => {
       project = createProject(randomUUID(), data.get("title").trim());
       project.episode = data.get("episode").trim();
       project.presentation = data.get("presentation").trim();
+      project.savedAt = new Date().toISOString();
       file = project.id + ".json";
       saveProject(join(library, file), project);
       return res.writeHead(303, { Location: workUrl(file) }).end();
     }
     file = (req.method === "GET" ? url.searchParams : data).get("file");
     if (!files().includes(file)) throw Error("Unknown file");
-    project = loadProject(join(library, file));
+    activeFile = file;
+    const fullPath = join(library, file);
+
+    if (route === "POST /recovery") {
+      const action = data.get("action");
+      if (action === "fork-backup") {
+        const backup = loadProjectBackup(fullPath);
+        const now = new Date().toISOString();
+        const next = createProject(randomUUID(), `${backup.title}（復旧版）`);
+        next.episode = backup.episode || "";
+        next.presentation = backup.presentation || "";
+        next.assetVersions = structuredClone(backup.assetVersions);
+        next.draft = structuredClone(backup.draft);
+        next.origin = {
+          file,
+          projectId: backup.id,
+          projectTitle: backup.title,
+          revisionId: null,
+          revisionLabel: "最後の読める版",
+          createdAt: now,
+        };
+        const restoredResume = safeResume({
+          ...(backup.resume || {}),
+          revisionId: null,
+        }, next);
+        next.resume = restoredResume || {
+          revisionId: null,
+          sceneId: next.draft.scenes[0]?.id ?? null,
+          useId: "",
+          back: null,
+          playheadMs: 0,
+          subtitlePosition: "bottom",
+          subtitleEventFallback: true,
+        };
+        next.savedAt = now;
+        const nextFile = next.id + ".json";
+        saveProject(join(library, nextFile), next);
+        return res.writeHead(303, { Location: workUrl(nextFile) }).end();
+      }
+      if (action === "discard-recovery") {
+        clearRecoverySnapshot(fullPath);
+        return res.writeHead(303, { Location: workUrl(file) }).end();
+      }
+      if (action === "fork-recovery") {
+        project = loadProject(fullPath);
+        const snap = loadRecoverySnapshot(fullPath);
+        const now = new Date().toISOString();
+        const next = createProject(randomUUID(), `${project.title}（復旧案）`);
+        next.episode = project.episode || "";
+        next.presentation = project.presentation || "";
+        next.assetVersions = structuredClone(project.assetVersions);
+        next.draft = structuredClone(project.draft);
+        next.origin = {
+          file,
+          projectId: project.id,
+          projectTitle: project.title,
+          revisionId: null,
+          revisionLabel: "復旧候補",
+          createdAt: now,
+        };
+        try {
+          applyEditAction(next, snap.fields);
+        } catch {
+          // Keep whatever valid fields exist without throwing away the recovery copy.
+        }
+        next.resume = {
+          revisionId: null,
+          sceneId: snap.fields?.sceneId && next.draft.scenes.some(s => s.id === snap.fields.sceneId)
+            ? snap.fields.sceneId : (next.draft.scenes[0]?.id ?? null),
+          useId: snap.fields?.useId || "",
+          back: null,
+          playheadMs: 0,
+          subtitlePosition: "bottom",
+          subtitleEventFallback: true,
+        };
+        next.savedAt = now;
+        const nextFile = next.id + ".json";
+        saveProject(join(library, nextFile), next);
+        return res.writeHead(303, { Location: workUrl(nextFile) }).end();
+      }
+      throw new RangeError("不明な復旧操作です。");
+    }
+
+    project = loadProject(fullPath);
     if (route === "GET /work") {
-      const focusUse = url.searchParams.get("use") || "";
-      const back = parseBack(url.searchParams.get("back"), project);
+      const resume = safeResume(pResumeOrDefault(project), project);
+      const focusUse = url.searchParams.has("use")
+        ? (url.searchParams.get("use") || "")
+        : (resume?.useId || "");
+      const back = url.searchParams.has("back")
+        ? parseBack(url.searchParams.get("back"), project)
+        : parseBack(resume?.back, project);
       const rendered = await workspace(file, project, { focusUse, back });
-      return res.end(page(rendered.html, { title: rendered.title, focusUse: rendered.focusUse }));
+      return res.end(page(rendered.html, {
+        title: rendered.title, focusUse: rendered.focusUse, bodyAttrs: rendered.bodyAttrs,
+      }));
     }
     if (route === "POST /open") {
       const { revisionId, sceneId } = JSON.parse(data.get("target"));
       if (!target(project, revisionId, sceneId)) throw Error("Unknown target");
-      project.resume = { revisionId, sceneId };
-      saveProject(join(library, file), project);
-      const focusUse = data.get("focusUse") || "";
-      const back = parseBack(data.get("back"), project);
+      const clearBack = data.get("clearBack") === "1";
+      const preserveResume = data.get("preserveResume") === "1";
+      const sameLocation = project.resume?.revisionId === revisionId && project.resume?.sceneId === sceneId;
+      const focusUse = preserveResume && sameLocation
+        ? (project.resume?.useId || "")
+        : (data.get("focusUse") || "");
+      const back = clearBack
+        ? null
+        : (preserveResume && sameLocation
+          ? parseBack(project.resume?.back, project)
+          : parseBack(data.get("back"), project));
+      project.resume = safeResume({
+        revisionId,
+        sceneId,
+        useId: focusUse,
+        back: serializeBack(back),
+        playheadMs: sameLocation ? (project.resume?.playheadMs ?? 0) : 0,
+        subtitlePosition: project.resume?.subtitlePosition ?? "bottom",
+        subtitleEventFallback: project.resume?.subtitleEventFallback ?? true,
+      }, project);
+      project.savedAt = new Date().toISOString();
+      saveProject(fullPath, project);
       return res.writeHead(303, { Location: workUrl(file, { use: focusUse, back }) }).end();
+    }
+    if (route === "POST /revision") {
+      const action = data.get("action");
+      const back = parseBack(data.get("back"), project);
+      if (action === "fix") {
+        if (project.resume?.revisionId !== undefined && project.resume?.revisionId !== null) {
+          throw new RangeError("固定版からは固定できません。作業案を開いてください。");
+        }
+        const revId = `r${project.revisions.length + 1}-${randomUUID().slice(0, 6)}`;
+        fixRevision(project, revId, {
+          label: String(data.get("label") ?? "").trim(),
+          note: String(data.get("note") ?? "").trim(),
+          reason: "manual",
+          createdAt: new Date().toISOString(),
+        });
+        project.savedAt = new Date().toISOString();
+        saveProject(fullPath, project);
+        return res.writeHead(303, { Location: workUrl(file, { use: data.get("focusUse") || "", back }) }).end();
+      }
+      if (action === "fork") {
+        const revisionId = String(data.get("revisionId") ?? "").trim();
+        const next = forkRevisionAsDraft(project, revisionId, {
+          originFile: file,
+          title: String(data.get("title") ?? "").trim() || undefined,
+          createdAt: new Date().toISOString(),
+        });
+        const nextFile = next.id + ".json";
+        // Never mutate or overwrite the original project file when opening a branch.
+        saveProject(join(library, nextFile), next);
+        return res.writeHead(303, { Location: workUrl(nextFile) }).end();
+      }
+      if (action === "adopt") {
+        const revisionId = String(data.get("revisionId") ?? "").trim();
+        if (!project.revisions.some(r => r.id === revisionId)) {
+          throw new RangeError("指定された固定版が見つかりません。");
+        }
+        project.adoptedRevisionId = revisionId;
+        project.savedAt = new Date().toISOString();
+        saveProject(fullPath, project);
+        return res.writeHead(303, { Location: workUrl(file, { use: data.get("focusUse") || "", back }) }).end();
+      }
+      throw new RangeError("不明な版の操作です。");
     }
     if (route === "POST /edit") {
       if (project.resume?.revisionId !== undefined && project.resume?.revisionId !== null) {
@@ -1303,23 +1814,44 @@ const server = createServer(async (req, res) => {
       const back = parseBack(data.get("back"), project);
       if (data.get("action") === "source-set") {
         await handleSourceTextPaste(project, data);
-        saveProject(join(library, file), project);
+        project.savedAt = new Date().toISOString();
+        saveProject(fullPath, project);
         return res.writeHead(303, { Location: workUrl(file, { back }) }).end();
       }
       const { nextSceneId, nextFocusUse } = applyEditAction(project, data);
       if (nextSceneId && target(project, null, nextSceneId)) {
-        project.resume = { revisionId: null, sceneId: nextSceneId };
+        project.resume = safeResume({
+          ...(project.resume || {}),
+          revisionId: null,
+          sceneId: nextSceneId,
+          useId: nextFocusUse,
+          back: serializeBack(back),
+        }, project);
       }
-      saveProject(join(library, file), project);
+      project.savedAt = new Date().toISOString();
+      saveProject(fullPath, project);
+      clearRecoverySnapshot(fullPath);
       return res.writeHead(303, { Location: workUrl(file, { use: nextFocusUse, back }) }).end();
     }
   } catch (error) {
     console.error(error.message);
+    const info = writeErrorInfo(error);
+    const fallbackFile = activeFile || (() => {
+      try {
+        const u = new URL(req.url, origin);
+        return u.searchParams.get("file") || "";
+      } catch { return ""; }
+    })();
+    const backHref = files().includes(fallbackFile) ? workUrl(fallbackFile) : "/";
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.writeHead(400).end(page(`<h1>操作を完了できませんでした</h1>
-      <p>${escape(error.message)}</p>
-      <p>保存先の空き容量・権限や入力内容を確認してください。変更は保存されていません。</p>
-      <a href="/">作品一覧に戻る</a>`, { title: "エラー", narrow: true }));
+    res.writeHead(info.status === 500 ? 400 : info.status).end(page(`<h1>保存・操作を完了できませんでした</h1>
+      <p><strong>${escape(info.message)}</strong>${info.code ? ` <span class="mono">(${escape(info.code)})</span>` : ""}</p>
+      <p>保存先の空き容量・権限や入力内容を確認してください。最後に読める保存は上書きされていません。</p>
+      <div class="row"><a href="${escape(backHref)}">作業画面に戻る</a><a href="/">作品一覧に戻る</a></div>`, { title: "エラー", narrow: true }));
   }
 });
+
+function pResumeOrDefault(project) {
+  return project.resume || { revisionId: null, sceneId: null };
+}
 server.listen(0, "127.0.0.1", () => console.log("http://127.0.0.1:" + server.address().port));

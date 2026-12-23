@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  createProject, fixRevision, loadProject, recordExport, saveProject,
+  backupPathFor, clearRecoverySnapshot, createProject, fixRevision, forkRevisionAsDraft,
+  loadProject, loadProjectBackup, loadRecoverySnapshot, recordExport, saveProject, saveRecoverySnapshot,
 } from "../tools/fff-project.mjs";
 
 function file() {
@@ -142,4 +143,78 @@ test("scene.omitted と event.sourceRange を検証して保存・読込でき�
   badRange.draft.scenes[0].events[0].sourceRange = { start: 5, end: 2 };
   fs.writeFileSync(path, JSON.stringify(badRange));
   assert.throws(() => loadProject(path), /sourceRange/);
+});
+
+test("破損・容量不足・権限不足で最後に読める控えと元ファイルを上書きしない", t => {
+  const path = file();
+  const p = example(true, true);
+  saveProject(path, p);
+  const v1Raw = fs.readFileSync(path);
+  assert.deepEqual(loadProjectBackup(path), p);
+
+  const p2 = structuredClone(p);
+  p2.title = "短編 v2";
+  saveProject(path, p2);
+  const v2Raw = fs.readFileSync(path);
+  assert.deepEqual(loadProjectBackup(path), p);
+  assert.deepEqual(fs.readFileSync(backupPathFor(path)), v1Raw);
+
+  // Simulated ENOSPC / EACCES must leave both main file and backup intact.
+  for (const code of ["ENOSPC", "EACCES"]) {
+    const mock = t.mock.method(fs, "writeFileSync", () => {
+      const err = new Error(code);
+      err.code = code;
+      throw err;
+    });
+    assert.throws(() => saveProject(path, { ...p2, title: "失敗変更" }), err => err.code === code);
+    mock.mock.restore();
+    assert.deepEqual(fs.readFileSync(path), v2Raw);
+    assert.deepEqual(fs.readFileSync(backupPathFor(path)), v1Raw);
+  }
+
+  // Corrupted primary must never be overwritten and backup stays readable.
+  fs.writeFileSync(path, '{"format":');
+  assert.throws(() => saveProject(path, { ...p2, title: "上書き試行" }), SyntaxError);
+  assert.equal(fs.readFileSync(path, "utf8"), '{"format":');
+  assert.deepEqual(loadProjectBackup(path), p);
+});
+
+test("固定した旧版から別案を開いても元の作業案・固定版・採用は残る", () => {
+  const path = file();
+  const p = example(true, true);
+  fixRevision(p, "r1", { label: "初稿", note: "比較基準", reason: "manual", createdAt: "2026-12-23T12:00:00Z" });
+  p.adoptedRevisionId = "r1";
+  p.draft.scenes[0].events[0].text = "今の作業案の本文";
+  saveProject(path, p);
+  const originalSnapshot = structuredClone(p);
+
+  const branch = forkRevisionAsDraft(p, "r1", { id: "branch-1", originFile: "作品.json" });
+  assert.equal(branch.id, "branch-1");
+  assert.equal(branch.adoptedRevisionId, null);
+  assert.equal(branch.origin.projectId, p.id);
+  assert.equal(branch.origin.revisionId, "r1");
+  assert.equal(branch.draft.scenes[0].events[0].text, "扉を開く");
+
+  // Mutate branch draft and verify original project is untouched.
+  branch.draft.scenes[0].events[0].text = "別案で変更した本文";
+  assert.deepEqual(p, originalSnapshot);
+  assert.deepEqual(loadProject(path), originalSnapshot);
+
+  // Recovery snapshot roundtrip & cleanup.
+  saveRecoverySnapshot(path, {
+    format: "fff.recovery.v1",
+    projectId: p.id,
+    savedAt: "2026-12-23T12:05:00Z",
+    baseSavedAt: "2026-12-23T12:00:00Z",
+    reason: "未確定",
+    fields: { action: "event-update", text: "途中" },
+  });
+  assert.equal(loadRecoverySnapshot(path).fields.text, "途中");
+  clearRecoverySnapshot(path);
+  assert.throws(() => loadRecoverySnapshot(path));
+});
+
+test("fixRevision の reason 不正値を拒否する", () => {
+  const p = example(false, false);
+  assert.throws(() => fixRevision(p, "bad", { reason: "unknown" }), /revision\.reason/);
 });

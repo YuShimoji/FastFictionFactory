@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { assetState } from "./fff-assets.mjs";
-import { recordExport } from "./fff-project.mjs";
+import { fixRevision, recordExport } from "./fff-project.mjs";
 import { calculateTiming } from "./fff-timing.mjs";
 
 export const DEFAULT_EXPORT_SETTINGS = Object.freeze({
@@ -810,4 +811,28 @@ export async function exportRevision(project, revisionId, options = {}) {
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Fix the current working draft as an immutable revision (unless it already
+ * matches the latest fixed revision) and export that exact fixed revision.
+ */
+export async function exportDraft(project, options = {}) {
+  const revisions = project?.revisions ?? [];
+  const last = revisions.at(-1);
+  let revisionId;
+  let revisionCreated = false;
+  if (!options.alwaysFixRevision && last && isDeepStrictEqual(last.edit, project.draft)) {
+    revisionId = last.id;
+  } else {
+    revisionId = options.revisionId || `rev-${revisions.length + 1}-${randomUUID().slice(0, 6)}`;
+    fixRevision(project, revisionId, {
+      reason: "export",
+      label: options.revisionLabel || (options.mode === "final" ? "完成出力時" : "試写出力時"),
+      createdAt: new Date().toISOString(),
+    });
+    revisionCreated = true;
+  }
+  const exportRecord = await exportRevision(project, revisionId, options);
+  return { revisionId, revisionCreated, exportRecord };
 }
