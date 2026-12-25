@@ -144,10 +144,12 @@ function renderInspector(scene) {
       <span>画角：${escapeHtml(fromCrop.name)} → ${escapeHtml(toCrop.name)}</span>
       ${unchangedLines.length ? `<span>不変：${escapeHtml(unchangedLines.join('、'))}</span>` : ''}
     </div>`);
-    parts.push(`<div class="preview-block">
+    if (!store.state.comparing) {
+      parts.push(`<div class="preview-block">
       <span class="preview-label">前の画（${escapeHtml(fromCrop.name)}）</span>
       ${renderMediaBox(scene, change.from)}
     </div>`);
+    }
     const compareLabel = store.state.comparing ? '見比べを閉じる' : '前の画と見比べる';
     parts.push(`<button type="button" class="go" data-action="toggle-compare">${compareLabel}</button>`);
     parts.push(`<button type="button" class="alt" data-action="revert-crop">元の画に戻す</button>`);
@@ -287,6 +289,34 @@ function stopPlayback(persist = true) {
   updatePlayheadUI();
 }
 
+function syncSceneUI() {
+  const activeScene = getSceneById(store.state.sceneId);
+  const stagePanel = app.querySelector('.stage-panel');
+  const currentStage = stagePanel?.querySelector('.stage-media');
+  const currentMeta = stagePanel?.querySelector('.meta-line');
+  const currentStrip = stagePanel?.querySelector('.strip');
+  const currentInspector = app.querySelector('.inspector');
+  if (!currentStage || !currentMeta || !currentStrip || !currentInspector) {
+    render();
+    return;
+  }
+
+  currentStage.outerHTML = renderStage(activeScene);
+  currentMeta.innerHTML = `
+    <span>声：${escapeHtml(WORK.narrationStatus)}</span>
+    <span>いまの場面：${formatTime(activeScene.start)} ${escapeHtml(activeScene.title)}</span>
+  `;
+  currentStrip.outerHTML = renderStrip(activeScene.id);
+  currentInspector.innerHTML = renderInspector(activeScene);
+
+  const newStage = stagePanel.querySelector('.stage-media');
+  const newStrip = stagePanel.querySelector('.strip');
+  if (newStage) attachImageFallbacks(newStage);
+  if (newStrip) attachImageFallbacks(newStrip);
+  attachImageFallbacks(currentInspector);
+  updatePlayheadUI();
+}
+
 function tick(now) {
   if (!playing) return;
   const elapsed = (now - lastFrameAt) / 1000;
@@ -298,7 +328,7 @@ function tick(now) {
     const sceneChanged = endScene.id !== store.state.sceneId;
     store.state.sceneId = endScene.id;
     stopPlayback(true);
-    if (sceneChanged) render('#play-btn');
+    if (sceneChanged) syncSceneUI();
     return;
   }
   store.state.time = nextTime;
@@ -308,7 +338,7 @@ function tick(now) {
     store.state.comparing = false;
     revertedNotice = '';
     store.save();
-    render('#play-btn');
+    syncSceneUI();
   } else {
     updatePlayheadUI();
   }
@@ -322,7 +352,7 @@ function startPlayback() {
   }
   if (store.state.comparing) {
     store.state.comparing = false;
-    render('#play-btn');
+    syncSceneUI();
   }
   playing = true;
   lastFrameAt = performance.now();
@@ -342,7 +372,7 @@ function seekTo(seconds, persist = true) {
   }
   if (persist) store.save();
   if (sceneChanged) {
-    render('#scrubber');
+    syncSceneUI();
   } else {
     updatePlayheadUI();
   }

@@ -189,10 +189,15 @@ async function main() {
     const afterPlaySec = parseSeconds(await page.locator('#current-time').innerText());
     assert.ok(afterPlaySec > startSec, `playback did not advance: ${startSec} -> ${afterPlaySec}`);
 
+    const scrubberHandle = await page.locator('#scrubber').elementHandle();
     await page.locator('#scrubber').fill('68.5');
-    await page.locator('#scrubber').dispatchEvent('change');
+    await page.locator('#scrubber').dispatchEvent('input');
     await assertImagesLoaded(page, 'seek-night');
     assert.equal(await page.locator('.stage-media').getAttribute('data-scene-id'), 'night-duo');
+    const sameScrubber = await page.evaluate(el => el === document.getElementById('scrubber'), scrubberHandle);
+    assert.equal(sameScrubber, true, 'scrubber element must persist across scene boundary during drag');
+    await scrubberHandle.dispose();
+    await page.locator('#scrubber').dispatchEvent('change');
     await page.locator('#play-btn').click();
     await page.waitForFunction(() => {
       const stage = document.querySelector('.stage-media');
@@ -239,6 +244,7 @@ async function main() {
     await assertImagesLoaded(page, 'compare');
     const compareCards = page.locator('.compare-card .crop-box');
     assert.equal(await compareCards.count(), 2);
+    assert.equal(await page.locator('.inspector .preview-block').count(), 0, 'compare mode should not duplicate previous thumbnail in inspector');
     const cmpBeforePng = await compareCards.nth(0).screenshot();
     const cmpAfterPng = await compareCards.nth(1).screenshot();
     const compareDiff = await diffPng(page, cmpBeforePng, cmpAfterPng);
