@@ -15,6 +15,7 @@ Label: wayfinder:map
 - 局所作業を提案する際は「誰がどの時点で困るか」「変えると画・音・操作の何が変わるか」「同じ条件でどう比べるか」を示す。技術検査、実際の視聴者の反応、本人の採否を別々に扱う。
 - [旧GUIの工程](../../docs/workflow.md)、[旧開発案](../../docs/review/supervisor-current-report.md)、[素材の参照と権利](../../docs/review/asset-rights-readiness-packet.md)、[旧作の限定受入](../../docs/review/private-raster-case-digest.md)は比較資料。[主画像の制約](../../artifacts/primary-imagery-quarantine/primary-imagery-quarantine.json)を維持し、既存の生成物は参考に限る。
 - 2026-12-23 の本人回答「合成音声を使用します。」により、『双子の星』B1 の語りに限り合成音声を使う。画などの不足を生成で埋めない方針と、人の声を持ち込める設計は変えない。
+- 語りの台本は一回きりで、この地図の判断に含めない（決まり R8）。『双子の星』B1 の区間配分は比較のための仮置きで、作業の指示にしない。
 - 調査方法・比較対象・分析は設計担当が具体案を用意し、根拠と差が揃ってから本人に選択肢を示す。合意済みの視聴体験や非生成の方針は再質問しない。
 - 進行は wayfinder。毎回、[子票](issues/)のうち未着手で依存先がすべて解決済みのものを番号順に選び、担当を記録してから着手する。対話は grilling と domain-modeling、調査は research、操作試作は prototype。本人が視聴体験・表現・機能の採否を決め、設計担当が根拠と選択肢を用意する。回答は子票に残し、ここには解決分の索引だけを置く。
 

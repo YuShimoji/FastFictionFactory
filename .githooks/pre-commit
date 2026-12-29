@@ -1,0 +1,13 @@
+#!/bin/sh
+# 台本を一回きりに保つ検査（決まり R8、docs/product-brief.md）。
+# 有効にする: git config core.hooksPath .githooks
+if [ -f tools/fff-script-scope.mjs ]; then
+  if command -v node >/dev/null 2>&1; then
+    node tools/fff-script-scope.mjs --staged || exit 1
+  else
+    echo "pre-commit: node が無いため、台本の決まり R8 の検査を省いた。push 後に GitHub Actions が調べる。" >&2
+  fi
+fi
+# core.hooksPath を変えると .git/hooks が呼ばれなくなるため、端末ごとの hook を続けて呼ぶ。
+local_hook="$(git rev-parse --git-common-dir)/hooks/pre-commit"
+if [ -x "$local_hook" ]; then exec "$local_hook" "$@"; fi

@@ -1,0 +1,16 @@
+# 台本を一回きりに保つ検査（決まり R8）。hook の無い端末からの push も調べる。
+name: script-scope
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: script-scope-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: node tools/fff-script-scope.mjs
+      - run: node --test tests/fff-script-scope.test.mjs
