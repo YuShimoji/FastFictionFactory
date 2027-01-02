@@ -452,3 +452,5 @@ textarea.source-box { min-height: 120px; font-family: inherit; background: #fbfc
   .revision-row { align-items: flex-start; }
   .save-detail { text-align: left; }
 }
+#publish-table { border-collapse: collapse; min-width: 100%; font-size: .85rem; }
+#publish-table th, #publish-table td { border: 1px solid #ccd5cf; padding: 4px 6px; text-align: left; vertical-align: top; min-width: 6em; }

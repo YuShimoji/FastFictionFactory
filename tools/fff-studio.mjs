@@ -2,19 +2,20 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  createReadStream, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, createWriteStream,
+  createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, createWriteStream,
 } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { importAsset, referenceState } from "./fff-assets.mjs";
+import { CREDIT_FIELDS, importAsset, referenceState, setAssetCredit } from "./fff-assets.mjs";
 import { pairNarration, prepareNarration } from "./fff-batch.mjs";
 import {
   clearRecoverySnapshot, createProject, fixRevision, forkRevisionAsDraft,
   loadProject, loadProjectBackup, loadRecoverySnapshot, saveProject, saveRecoverySnapshot,
 } from "./fff-project.mjs";
 import { calculateTiming } from "./fff-timing.mjs";
+import { publishHtml, publishSheet } from "./fff-publish.mjs";
 import { screening } from "./fff-screening.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -1230,6 +1231,7 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
       <label>全編の試写<select id="screening-list"></select></label>
       <strong id="screening-version"></strong>
       <div id="screening-excluded"></div>
+      <a id="screening-publish">公開の準備（不足の確認・クレジット・出所表）</a>
       <video controls playsinline preload="metadata" aria-label="全編の試写" style="width:100%;max-height:52vh;background:#111"></video>
       <div id="screening-watch"></div>
     </div>
@@ -1728,7 +1730,7 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (route === "GET /") return res.end(page(home(), { title: "作品一覧", narrow: true }));
     if (route === "GET /new") return res.end(page(newProject, { title: "新規作品", narrow: true }));
-    if (!["POST /new", "POST /open", "POST /edit", "POST /revision", "POST /recovery", "GET /work", "POST /screening", "GET /screening"].includes(route)) {
+    if (!["POST /new", "POST /open", "POST /edit", "POST /revision", "POST /recovery", "GET /work", "POST /screening", "GET /screening", "GET /publish", "POST /publish"].includes(route)) {
       return res.writeHead(404).end();
     }
 
@@ -1762,6 +1764,33 @@ const server = createServer(async (req, res) => {
       if (!path) return res.writeHead(404).end();
       return serveMedia(req, res, path);
     }
+    if (url.pathname === "/publish") {
+      const project = loadProject(fullPath);
+      const params = req.method === "GET" ? url.searchParams : data;
+      const record = project.exports.find(e => e.id === params.get("id"));
+      if (!record) return res.writeHead(404).end();
+      const sheet = publishSheet(project, record, {
+        videoAvailable: !!record.files?.video && existsSync(record.files.video), roleLabels: ROLE_LABELS,
+      });
+      if (req.method === "POST") {
+        const row = sheet.rows.find(r => r.assetVersionId === data.get("asset"));
+        if (!row) throw Error("この書き出しで使った素材ではありません。");
+        const input = Object.fromEntries(CREDIT_FIELDS.map(key => [key, data.get(key)]));
+        const roles = new Set(row.uses.map(u => u.role));
+        const targets = data.has("fill")
+          ? sheet.rows.filter(r => !Object.keys(r.credit).length && r.uses.some(u => roles.has(u.role))) : [];
+        for (const { assetVersionId } of [row, ...targets]) {
+          const asset = project.assetVersions.find(a => a.id === assetVersionId);
+          if (asset) setAssetCredit(asset, input);
+        }
+        project.savedAt = new Date().toISOString();
+        saveProject(fullPath, project);
+        return res.writeHead(303, { Location: "/publish?" + new URLSearchParams({ file, id: record.id }) }).end();
+      }
+      return res.end(page(publishHtml(sheet, { file, record, roleLabels: ROLE_LABELS, backHref: workUrl(file) }),
+        { title: "公開の準備", narrow: true }));
+    }
+
     if (route === "POST /screening") {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       try {

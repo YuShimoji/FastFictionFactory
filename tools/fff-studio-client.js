@@ -528,6 +528,7 @@
       version.textContent = "試写対象 ・ 固定版 " + item.revisionId + " ・ 動画 " + item.id.slice(0,8) + " ・ " + difference(item);
       document.getElementById("screening-excluded").textContent = item.excluded.length
         ? "不足・除外 " + item.excluded.join("、") : "";
+      document.getElementById("screening-publish").href = "/publish?" + new URLSearchParams({ file: projectFile, id: item.id });
       if (selected === item.id && video.hidden === !item.available) return;
       saveWatch();
       video.pause();
