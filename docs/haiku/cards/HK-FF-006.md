@@ -1,6 +1,6 @@
 # HK-FF-006 AGENTS.md が読ませる文書と判断地図の参照切れを洗い出す
 
-Status: open
+Status: hold 完成条件に効かないため止めた（決まり R2、2027-01-02）
 種類: 調査
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 読むファイル8本、20分以内の想定

@@ -1,6 +1,6 @@
 # HK-FF-005 判断地図と用語集の食い違いを洗い出す
 
-Status: open
+Status: hold 完成条件に効かないため止めた（決まり R2、2027-01-02）
 種類: 調査
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 読むファイル14本前後、30分以内の想定

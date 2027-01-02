@@ -1,6 +1,6 @@
 # HK-FF-004 artifacts/ の容量と参照を棚卸しする
 
-Status: open
+Status: hold 完成条件に効かないため止めた（決まり R2、2027-01-02）
 種類: 調査
 基準: branch `codex/video-production-map`（commit `cb118fe` 以降）
 大きさ: 一覧と検索だけ、30分以内の想定
