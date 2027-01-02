@@ -78,6 +78,27 @@ function validateReview({ purpose, useId, terms, confirmed, decision }) {
   if (confirmed) required(terms, "terms");
 }
 
+// 出所の情報。すべて任意の文字列で、無い古い保存もそのまま開ける。
+export const CREDIT_FIELDS = ["title", "author", "url", "license", "changes", "voice"];
+
+function validateCredit(credit) {
+  if (!credit || typeof credit !== "object" || Array.isArray(credit) ||
+      Object.entries(credit).some(([key, value]) => !CREDIT_FIELDS.includes(key) || typeof value !== "string")) {
+    throw new TypeError("Invalid asset credit");
+  }
+}
+
+// 全体を置き換える。空欄は残さず、すべて空なら出所の情報そのものを消す。
+export function setAssetCredit(asset, input) {
+  const credit = {};
+  for (const key of CREDIT_FIELDS) {
+    const value = String(input[key] ?? "").trim();
+    if (value) credit[key] = value;
+  }
+  if (Object.keys(credit).length) asset.credit = credit;
+  else delete asset.credit;
+}
+
 export function validateImportedAsset(asset) {
   if (!/^sha256:[a-f0-9]{64}$/.test(asset.id) || !kinds.includes(asset.kind) || !Array.isArray(asset.reviews)) {
     throw new TypeError("Invalid imported asset");
@@ -85,6 +106,7 @@ export function validateImportedAsset(asset) {
   required(asset.source, "source");
   required(asset.original, "original");
   required(asset.importedAt, "importedAt");
+  if ("credit" in asset) validateCredit(asset.credit);
   const seen = new Set();
   for (const review of asset.reviews) {
     validateReview(review);

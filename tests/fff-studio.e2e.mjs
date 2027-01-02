@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { fixRevision, loadProject, recordExport, saveProject } from "../tools/fff-project.mjs";
+import { importAsset, reviewAsset } from "../tools/fff-assets.mjs";
+import { exportDraft } from "../tools/fff-export.mjs";
+import { createProject, fixRevision, loadProject, recordExport, saveProject } from "../tools/fff-project.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const studio = fileURLToPath(new URL("../tools/fff-studio.mjs", import.meta.url));
@@ -662,5 +664,78 @@ test("FF-017: 通常起動で試写・中断・出力中の編集と再開", asy
     assert.ok(await page.locator("#screening").evaluate(el => el.scrollWidth <= el.clientWidth));
     await page.locator("#screening").screenshot({ path: join(process.argv[2] || cwd, "ff017-" + width + ".png") });
   }
+  assert.deepEqual(errors, []);
+});
+
+test("FF-038: 試写の一覧から公開の準備を開き、書き出しの後から出所を記入する", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "fff-publish-ui-"));
+  mkdirSync(join(cwd, "projects"));
+  const project = createProject("publish-ui", "公開の準備の操作試験");
+  // 技術試験だけに使う既存の画面写真と、生成した短い無音でない音。
+  const image = fileURLToPath(new URL("../artifacts/fff-current-review-screenshot.png", import.meta.url));
+  const tone = join(cwd, "tone.wav");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=2", tone], { windowsHide: true });
+  const picture = await importAsset(project, image, { kind: "image", source: "screen.png" });
+  const voice = await importAsset(project, tone, { kind: "audio", source: "tone.wav" });
+  const tone2 = join(cwd, "tone2.wav");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=550:duration=2", tone2], { windowsHide: true });
+  const voice2 = await importAsset(project, tone2, { kind: "audio", source: "tone2.wav" });
+  project.draft.scenes.push({ id: "s1", title: "場面", events: [{ id: "e1", text: "操作確認", durationMs: 2000 }, { id: "e2", text: "続き", durationMs: 2000 }], uses: [
+    { id: "u1", eventId: "e1", role: "picture", assetVersionId: picture.id },
+    { id: "u2", eventId: "e1", role: "narration", assetVersionId: voice.id, durationMs: 2000 },
+    { id: "u3", eventId: "e2", role: "narration", assetVersionId: voice2.id, durationMs: 2000 },
+  ] });
+  for (const [asset, useId] of [[picture, "u1"], [voice, "u2"], [voice2, "u3"]]) {
+    reviewAsset(asset, { useId, purpose: "試写", terms: "試験のみ", confirmed: true, decision: "accepted" });
+  }
+  const { exportRecord } = await exportDraft(project, { outputDir: join(cwd, "projects", "_exports"), record: true });
+  const path = join(cwd, "projects", "publish-ui.json");
+  saveProject(path, project);
+
+  const server = spawn(process.execPath, [studio], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => server.kill());
+  const [url] = await once(server.stdout, "data");
+  const browser = await chromium.launch({ channel: "msedge" });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  const origin = url.toString().trim().replace(/\/$/, "");
+  await page.goto(origin + "/work?file=publish-ui.json");
+  await page.locator("#screening-publish").click();
+  await page.locator("#publish-verdict").filter({ hasText: "公開用は未完" }).waitFor();
+  const shots = process.argv[2] || cwd;
+  mkdirSync(shots, { recursive: true });
+  const shoot = async suffix => {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "横あふれ " + width);
+      await page.screenshot({ path: join(shots, `ff038-${suffix}-${width}.png`), fullPage: true });
+    }
+  };
+  await shoot("before");
+  await page.locator("summary").filter({ hasText: "screen.png" }).click();
+  const form = page.locator('details[open] form[action="/publish"]');
+  for (const [name, value] of Object.entries({
+    title: "操作試験の素材", author: "試験", url: "https://example.test/screen", license: "試験のみ", changes: "なし",
+  })) await form.locator(`[name="${name}"]`).fill(value);
+  await form.getByRole("button", { name: "保存" }).click();
+  await page.locator("summary").filter({ hasText: "screen.png ・ 記入済み" }).waitFor();
+  assert.match(await page.locator("#publish-credit").inputValue(), /操作試験の素材 ／ 作者: 試験/);
+  const saved = loadProject(path);
+  assert.equal(saved.assetVersions[0].credit.license, "試験のみ");
+  assert.equal(saved.assetVersions[1].credit, undefined);
+  assert.equal(saved.exports[0].id, exportRecord.id);
+  await shoot("after");
+  // 分割した語り: 一度の記入を、同じ役割の未記入の素材へ入れる。
+  await page.locator("summary").filter({ hasText: "tone.wav" }).click();
+  const batch = page.locator('details[open] form[action="/publish"]');
+  await batch.locator('[name="voice"]').fill("試験の合成音声");
+  await batch.locator('[name="fill"]').check();
+  await batch.getByRole("button", { name: "保存" }).click();
+  await page.locator("#publish-credit").filter({ hasText: "試験の合成音声" }).waitFor();
+  assert.deepEqual(loadProject(path).assetVersions.map(a => a.credit?.voice ?? a.credit?.title),
+    ["操作試験の素材", "試験の合成音声", "試験の合成音声"]);
   assert.deepEqual(errors, []);
 });
