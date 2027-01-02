@@ -72,6 +72,10 @@ test("出所の未記入・字幕なし・不足があると公開用は未完�
   record.excluded = [];
   record.unspecified = [];
   assert.deepEqual(failed(publishSheet(project, record, { videoAvailable: false })), ["動画ファイル"]);
+  const lost = publishSheet(project, record, { subtitlesAvailable: false });
+  assert.deepEqual(failed(lost), ["字幕"]);
+  assert.equal(lost.complete, false);
+  assert.match(lost.checks[3].detail, /字幕ファイルがありません/);
   record.probe = { ...record.probe, width: 1280, height: 720 };
   record.usedAssets = record.usedAssets.filter(u => u.role === "picture");
   assert.deepEqual(failed(publishSheet(project, record)), ["解像度", "音声"]);

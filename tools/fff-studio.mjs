@@ -1770,7 +1770,8 @@ const server = createServer(async (req, res) => {
       const record = project.exports.find(e => e.id === params.get("id"));
       if (!record) return res.writeHead(404).end();
       const sheet = publishSheet(project, record, {
-        videoAvailable: !!record.files?.video && existsSync(record.files.video), roleLabels: ROLE_LABELS,
+        videoAvailable: !!record.files?.video && existsSync(record.files.video),
+        subtitlesAvailable: !!record.files?.subtitles && existsSync(record.files.subtitles), roleLabels: ROLE_LABELS,
       });
       if (req.method === "POST") {
         const row = sheet.rows.find(r => r.assetVersionId === data.get("asset"));

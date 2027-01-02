@@ -20,7 +20,7 @@ const tally = items => [...new Set(items)].map(item => {
   return count > 1 ? `${item} ${count} 件` : item;
 }).join("、");
 
-export function publishSheet(project, record, { videoAvailable = true, roleLabels = {} } = {}) {
+export function publishSheet(project, record, { videoAvailable = true, subtitlesAvailable = true, roleLabels = {} } = {}) {
   const assets = new Map(project.assetVersions.map(a => [a.id, a]));
   const byAsset = new Map();
   for (const use of record.usedAssets ?? []) {
@@ -60,7 +60,8 @@ export function publishSheet(project, record, { videoAvailable = true, roleLabel
       detail: probe.width ? `${probe.width}×${probe.height}（書き出しの基準 ${width}×${height}）` : "記録がありません" },
     { label: "音声", ok: !!probe.audioCodec && sounds > 0,
       detail: sounds ? `音の素材 ${sounds} 箇所` : "音の素材がありません（無音）" },
-    { label: "字幕", ok: cues > 0, detail: cues ? `${cues} 件` : "字幕なし" },
+    { label: "字幕", ok: cues > 0 && subtitlesAvailable,
+      detail: !cues ? "字幕なし" : subtitlesAvailable ? `${cues} 件` : "字幕ファイルがありません" },
     { label: "不足", ok: !shortages.length, detail: shortages.length ? shortages.join("、") : "なし" },
     { label: "出所の記入", ok: !unrecorded.length,
       detail: unrecorded.length

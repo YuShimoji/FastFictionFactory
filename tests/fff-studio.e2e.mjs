@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -680,12 +680,16 @@ test("FF-038: 試写の一覧から公開の準備を開き、書き出しの後
   const tone2 = join(cwd, "tone2.wav");
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=550:duration=2", tone2], { windowsHide: true });
   const voice2 = await importAsset(project, tone2, { kind: "audio", source: "tone2.wav" });
+  const line = join(cwd, "line.txt");
+  writeFileSync(line, "字幕の試験");
+  const caption = await importAsset(project, line, { kind: "text", source: "line.txt" });
   project.draft.scenes.push({ id: "s1", title: "場面", events: [{ id: "e1", text: "操作確認", durationMs: 2000 }, { id: "e2", text: "続き", durationMs: 2000 }], uses: [
     { id: "u1", eventId: "e1", role: "picture", assetVersionId: picture.id },
     { id: "u2", eventId: "e1", role: "narration", assetVersionId: voice.id, durationMs: 2000 },
     { id: "u3", eventId: "e2", role: "narration", assetVersionId: voice2.id, durationMs: 2000 },
+    { id: "u4", eventId: "e1", role: "subtitle", assetVersionId: caption.id, durationMs: 2000 },
   ] });
-  for (const [asset, useId] of [[picture, "u1"], [voice, "u2"], [voice2, "u3"]]) {
+  for (const [asset, useId] of [[picture, "u1"], [voice, "u2"], [voice2, "u3"], [caption, "u4"]]) {
     reviewAsset(asset, { useId, purpose: "試写", terms: "試験のみ", confirmed: true, decision: "accepted" });
   }
   const { exportRecord } = await exportDraft(project, { outputDir: join(cwd, "projects", "_exports"), record: true });
@@ -736,6 +740,12 @@ test("FF-038: 試写の一覧から公開の準備を開き、書き出しの後
   await batch.getByRole("button", { name: "保存" }).click();
   await page.locator("#publish-credit").filter({ hasText: "試験の合成音声" }).waitFor();
   assert.deepEqual(loadProject(path).assetVersions.map(a => a.credit?.voice ?? a.credit?.title),
-    ["操作試験の素材", "試験の合成音声", "試験の合成音声"]);
+    ["操作試験の素材", "試験の合成音声", "試験の合成音声", undefined]);
+  // 記録に字幕の件数が残っていても、字幕ファイルの現物が無ければ未完に戻る。
+  const captions = loadProject(path).exports.find(e => e.id === exportRecord.id).files.subtitles;
+  renameSync(captions, captions + ".moved");
+  await page.reload();
+  await page.locator("li").filter({ hasText: "字幕ファイルがありません" }).waitFor();
+  await page.locator("#publish-verdict").filter({ hasText: "公開用は未完" }).waitFor();
   assert.deepEqual(errors, []);
 });
