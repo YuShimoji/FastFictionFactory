@@ -17,14 +17,14 @@
 | C3 直して再試写 | 使用箇所だけの差し替えと、旧版からの別案は動く。印・戻り先の案内・二版の比較が無い | FF-019〜023 |
 | C4 別題材 | 素材も実績も無い | FF-024〜026 |
 | C5 シリーズ（第2話） | 引き継ぎが無い | FF-040 |
-| C6 出口（公開用の書き出し条件） | クレジット文・出所表・欠けの確認は枝 `worktree/ff-038-credits-f2bba7` にあり、master へは未統合 | FF-038 |
+| C6 出口（公開用の書き出し条件） | クレジット文・出所表・欠けの確認は「公開の準備」画面で動く。試写版は素材の出所が未記入で「公開用は未完」。公開用の実物はまだ無い | FF-038 |
 
 ## 現在地
 
 設計・操作試作・製品の部品（FF-001〜017）は終わり、今は実作品で一周させる段。カードごとの状態は `board/cards/` が正本で、ここへは写さない。取り方は [board/README.md](board/README.md)。
 
 - 『双子の星』B1 の画・音の採否は `board/out/FF-008.md`、「倒れる・迎え」の画の候補は `board/out/FF-036.md`（未採用）、語りの声は `board/out/FF-034.md`（仮に VOICEVOX ずんだもん）。
-- 保存 `tools/fff-project.mjs`、持込 `tools/fff-assets.mjs`、時間配分 `tools/fff-timing.mjs`、書き出し `tools/fff-export.mjs`、試写 `tools/fff-screening.mjs`、画面 `tools/fff-studio.mjs`。
+- 保存 `tools/fff-project.mjs`、持込 `tools/fff-assets.mjs`、時間配分 `tools/fff-timing.mjs`、書き出し `tools/fff-export.mjs`、公開の準備 `tools/fff-publish.mjs`、試写 `tools/fff-screening.mjs`、画面 `tools/fff-studio.mjs`。
 
 製品はルートで `node tools/fff-studio.mjs` を実行し、表示されたローカル URL を開く。保存先は `projects/`。編集画面の「試写に使う素材と不足」で使用箇所ごとの利用条件を確認し「試写用に書き出す」。成功した動画は `projects/_exports/` に残り、「全編の試写」で切り替えられる。Edge と Playwright を使う再開試験は `node tests/fff-studio.e2e.mjs`（Playwright の親ディレクトリを NODE_PATH に指定）。
 操作試作 `prototypes/walkthrough/index.html` は控え（FF-031〜033）。旧作の画面は `public/review/index.html`。
@@ -35,7 +35,6 @@
 |---|---|---|---|
 | 「倒れる・迎え」（8:20〜9:50、今は黒い画面）の画 | D1 / D2 / D3 / D4（`board/out/FF-036.md`）/ どれも使わない | この場面の画 | FF-018 |
 | 試写版の全編を見た感想（自由に） | — | 最初に直す一箇所（FF-023） | FF-018、FF-025 |
-| FF-038 の枝を master へ入れるか | 入れる / 入れない | 公開用クレジットの画面が使える | FF-038 の検収 |
 
 試写版は製品を起動し、作品「双子の星 一（試写）」の「全編の試写」で開く（動画 `b573feb2`、固定版 `r1-690c3c`）。作り方は `D:/AI-Runs/FastFictionFactory/oneoff/FF-018/`。
 
@@ -52,7 +51,7 @@
 
 | 区切り | できる物 | 直列の作業 | 並行できる作業 |
 |---|---|---|---|
-| 1 最初の一本（本人の試写待ち） | 通常の画面で作った約10分の試写版 | FF-018 | FF-024（素材集め）、FF-038（出口） |
+| 1 最初の一本（本人の試写待ち） | 通常の画面で作った約10分の試写版 | FF-018 | FF-024（素材集め） |
 | 2 直して見比べる | 指摘一つを直した二版 | FF-019 → FF-020・021 → FF-022 → FF-023 | FF-039（構成案） |
 | 3 別題材と公開の直前 | 『手袋を買いに』の一本とクレジット一式 | FF-025 → FF-026 | FF-040（続編） |
 

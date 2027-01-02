@@ -77,6 +77,18 @@ test("出所の未記入・字幕なし・不足があると公開用は未完�
   assert.deepEqual(failed(publishSheet(project, record)), ["解像度", "音声"]);
 });
 
+test("分割した語りの未記入は、同じ文を並べず件数でまとめる", async t => {
+  const { dir, project, picture, record } = await fixture(t);
+  setAssetCredit(picture, full("写真"));
+  for (const n of [1, 2]) {
+    writeFileSync(join(dir, n + ".wav"), "line" + n);
+    const asset = await importAsset(project, join(dir, n + ".wav"), { kind: "audio", source: "voice.wav" });
+    record.usedAssets.push({ useId: "n" + n, role: "narration", assetVersionId: asset.id, startMs: 0, endMs: 2000 });
+  }
+  const { detail } = publishSheet(project, record).checks.at(-1);
+  assert.equal(detail, "voice.wav（題名・作者・出所の URL・利用条件・変更の有無） 3 件");
+});
+
 test("出所の無い古い保存は開け、取込の後から記入して保存できる", async t => {
   const { dir, project, picture } = await fixture(t);
   const path = join(dir, "project.json");

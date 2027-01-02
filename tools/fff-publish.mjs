@@ -14,6 +14,12 @@ const clock = ms => {
 };
 const baseName = asset => String(asset?.source || asset?.original || asset?.path || "").split(/[\\/]/).pop();
 
+// 分割した語りのように同じ文が並ぶ時は、1件にまとめて件数を添える。
+const tally = items => [...new Set(items)].map(item => {
+  const count = items.filter(other => other === item).length;
+  return count > 1 ? `${item} ${count} 件` : item;
+}).join("、");
+
 export function publishSheet(project, record, { videoAvailable = true, roleLabels = {} } = {}) {
   const assets = new Map(project.assetVersions.map(a => [a.id, a]));
   const byAsset = new Map();
@@ -58,7 +64,7 @@ export function publishSheet(project, record, { videoAvailable = true, roleLabel
     { label: "不足", ok: !shortages.length, detail: shortages.length ? shortages.join("、") : "なし" },
     { label: "出所の記入", ok: !unrecorded.length,
       detail: unrecorded.length
-        ? unrecorded.map(row => `${row.name}（${row.missing.join("・")}）`).join("、")
+        ? tally(unrecorded.map(row => `${row.name}（${row.missing.join("・")}）`))
         : rows.length ? `使った素材 ${rows.length} 件すべて記入あり` : "使った素材の記録がありません" },
   ];
   if (!rows.length) checks.at(-1).ok = false;
