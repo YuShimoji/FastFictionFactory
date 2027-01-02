@@ -588,7 +588,7 @@ test("FF-017: 通常起動で試写・中断・出力中の編集と再開", asy
   await page.getByText("＋ 場面を追加（原典なしでも可）").click();
   await page.getByLabel("場面名").fill("開始時");
   await page.getByLabel("最初の出来事の文（任意）").fill("操作確認");
-  await page.getByLabel("仮尺 (ms、任意)").fill("6000");
+  await page.getByLabel("仮尺 (ms、任意)").fill("20000");
   await page.getByRole("button", { name: "場面を追加" }).click();
   const start = page.locator("#export-start");
   const status = page.locator("#export-status");
@@ -600,7 +600,7 @@ test("FF-017: 通常起動で試写・中断・出力中の編集と再開", asy
   await form.locator('[name="role"]').selectOption("picture");
   await form.locator('[name="mode"]').selectOption("missing");
   await form.locator('[name="missing"]').fill("試験画面");
-  await form.locator('[name="durationMs"]').fill("6000");
+  await form.locator('[name="durationMs"]').fill("20000");
   await form.getByRole("button", { name: "使用箇所を追加" }).click();
   const card = page.locator(".use-card").first();
   const details = card.locator("details").first();

@@ -9,6 +9,7 @@ import { extname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { importAsset, referenceState } from "./fff-assets.mjs";
+import { pairNarration, prepareNarration } from "./fff-batch.mjs";
 import {
   clearRecoverySnapshot, createProject, fixRevision, forkRevisionAsDraft,
   loadProject, loadProjectBackup, loadRecoverySnapshot, saveProject, saveRecoverySnapshot,
@@ -1023,6 +1024,19 @@ function renderInspector(file, edit, scene, {
       </div>
       <button class="primary small" type="submit">出来事を追加</button>
     </form>
+  </details>
+  <details class="boxed" id="batch-panel">
+    <summary>＋ 語りと字幕をまとめて取り込む</summary>
+    <form id="batch-form" data-project-file="${escape(file)}" data-scene-id="${escape(scene.id)}">
+      <label>語りの音声（複数選択。名前の順に並びます）<input type="file" name="audio" accept="audio/*" multiple required></label>
+      <label>本文（1行が音声1件）<textarea name="lines" rows="6"></textarea></label>
+      <label>または、音声と同じ名前の txt<input type="file" name="texts" accept=".txt,text/plain" multiple></label>
+      <label>音声の出所<input name="source" required maxlength="200" placeholder="例: 声の名前・録音した人"></label>
+      <label>文と文の間 (ms、任意)<input name="pauseMs" type="number" min="0"></label>
+      <label>利用条件（確認して書くと、今回の全件を試写に採用）<input name="terms" maxlength="500"></label>
+      <div class="batch-check" id="batch-check" role="status"></div>
+      <button class="primary small" type="submit" disabled>まとめて取り込む</button>
+    </form>
   </details>` : "";
 
   return `<aside class="inspector">
@@ -1558,6 +1572,54 @@ const server = createServer(async (req, res) => {
         return res.writeHead(400).end(JSON.stringify({ error: err.message || "取り込みに失敗しました。" }));
       } finally {
         rmSync(tmpFile, { force: true });
+      }
+    }
+
+    if (route === "POST /batch") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      const fail = (code, errors) => res.writeHead(code).end(JSON.stringify({ errors }));
+      if (!(Number(req.headers["content-length"]) <= MAX_UPLOAD_BYTES)) {
+        return fail(413, ["ファイルの合計が大きすぎます。場面を分けて取り込んでください。"]);
+      }
+      try {
+        const form = await new Response(req, { headers: { "content-type": req.headers["content-type"] } }).formData();
+        const file = form.get("file");
+        if (!files().includes(file)) return fail(404, ["作品が見つかりません。"]);
+        const commit = form.get("commit") === "1";
+        const audio = form.getAll("audio");
+        const pair = pairNarration({
+          audioNames: commit ? audio.map(f => f.name) : form.getAll("audioName"),
+          lines: String(form.get("lines") ?? ""),
+          texts: await Promise.all(form.getAll("texts").map(async f => ({ name: f.name, text: await f.text() }))),
+        });
+        if (!commit) return res.end(JSON.stringify(pair));
+        if (pair.errors.length) return fail(400, pair.errors);
+        const path = join(library, file);
+        const draftOnly = project => {
+          if (project.resume?.revisionId != null) {
+            throw new RangeError("固定版は編集できません。作業案を開いてください。");
+          }
+          return project;
+        };
+        const project = draftOnly(loadProject(path));
+        const apply = await prepareNarration(project, {
+          sceneId: form.get("sceneId"),
+          rows: pair.rows,
+          files: new Map(await Promise.all(audio.map(async f => [f.name, Buffer.from(await f.arrayBuffer())]))),
+          source: String(form.get("source") ?? ""),
+          terms: String(form.get("terms") ?? ""),
+          pauseMs: optionalInt(form.get("pauseMs"), "文と文の間", { min: 0 }),
+          storeDir: join(library, "_assets", project.id),
+          tmpDir: join(library, "_tmp"),
+          measure: probeDurationMs,
+        });
+        const latest = draftOnly(loadProject(path));
+        const count = apply(latest);
+        latest.savedAt = new Date().toISOString();
+        saveProject(path, latest);
+        return res.end(JSON.stringify({ count }));
+      } catch (error) {
+        return fail(400, [error.message || "取り込みに失敗しました。"]);
       }
     }
 

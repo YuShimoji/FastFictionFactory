@@ -376,6 +376,81 @@
     });
   }
 
+  // Pair first on the server by name only; the recordings are sent once, on submit.
+  const batch = document.getElementById("batch-form");
+  if (batch) {
+    const check = document.getElementById("batch-check");
+    const submit = batch.querySelector('button[type="submit"]');
+    let turn = 0;
+    const show = (errors, rows = []) => {
+      check.replaceChildren();
+      for (const message of errors) {
+        const p = document.createElement("p");
+        p.className = "batch-error";
+        p.textContent = message;
+        check.append(p);
+      }
+      if (rows.length) {
+        const list = document.createElement("ol");
+        for (const row of rows) {
+          const li = document.createElement("li");
+          const name = document.createElement("strong");
+          name.textContent = row.name || "（音声なし）";
+          li.append(name, " " + (row.text || "（本文なし）"));
+          list.append(li);
+        }
+        check.append(list);
+      }
+    };
+    const base = () => {
+      const body = new FormData();
+      body.set("file", batch.dataset.projectFile);
+      body.set("lines", batch.elements.lines.value);
+      for (const text of batch.elements.texts.files) body.append("texts", text, text.name);
+      return body;
+    };
+    const send = async body => {
+      const res = await fetch("/batch", { method: "POST", body });
+      const result = await res.json();
+      if (!res.ok) throw Object.assign(Error("batch"), { errors: result.errors });
+      return result;
+    };
+    const preview = async () => {
+      const mine = ++turn;
+      submit.disabled = true;
+      if (!batch.elements.audio.files.length) return show([]);
+      const body = base();
+      for (const audio of batch.elements.audio.files) body.append("audioName", audio.name);
+      try {
+        const result = await send(body);
+        if (mine !== turn) return;
+        show(result.errors, result.rows);
+        submit.disabled = result.errors.length > 0;
+      } catch (err) {
+        if (mine === turn) show(err.errors || ["対応を確かめられません。画面を読み込み直してください。"]);
+      }
+    };
+    for (const field of ["audio", "texts", "lines"]) batch.elements[field].addEventListener("input", preview);
+    batch.addEventListener("submit", async event => {
+      event.preventDefault();
+      ++turn;
+      submit.disabled = true;
+      const body = base();
+      body.set("commit", "1");
+      for (const field of ["source", "pauseMs", "terms"]) body.set(field, batch.elements[field].value);
+      body.set("sceneId", batch.dataset.sceneId);
+      for (const audio of batch.elements.audio.files) body.append("audio", audio, audio.name);
+      check.textContent = "取り込み中…";
+      try {
+        await send(body);
+        location.reload();
+      } catch (err) {
+        show(err.errors || ["取り込めませんでした。作品は変わっていません。"]);
+        submit.disabled = false;
+      }
+    });
+  }
+
   const screening = document.getElementById("screening");
   if (screening) {
     const video = screening.querySelector("video");

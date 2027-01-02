@@ -433,6 +433,10 @@ textarea.source-box { min-height: 120px; font-family: inherit; background: #fbfc
   font-weight: 600;
 }
 
+.batch-check { max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; margin: 6px 0; }
+.batch-check ol { margin: 0; padding-left: 2em; }
+.batch-error { color: var(--missing); font-weight: 600; }
+
 @media (max-width: 900px) {
   .workspace-grid { grid-template-columns: 1fr; }
 }
