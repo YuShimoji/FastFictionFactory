@@ -8,6 +8,22 @@
   const bodyBackRaw = document.body.dataset.backJson || "";
   const pageSavedAt = document.body.dataset.savedAt || "";
 
+  function fillSelects(panel) {
+    for (const select of panel.querySelectorAll("select[data-fill]")) {
+      if (select.closest("details") !== panel) continue;
+      const options = document.getElementById(select.dataset.fill).content.cloneNode(true);
+      const current = select.value;
+      const chosen = [...options.querySelectorAll("option")].find(o => o.value === current);
+      if (chosen) chosen.setAttribute("selected", "");
+      // A choice that no longer exists must stay visible instead of turning into another one.
+      if (current && !chosen) options.prepend(select.selectedOptions[0]);
+      select.replaceChildren(options);
+      delete select.dataset.fill;
+    }
+  }
+  for (const panel of document.querySelectorAll("details[open]")) fillSelects(panel);
+  document.addEventListener("toggle", event => { if (event.target.open) fillSelects(event.target); }, true);
+
   // Autosave status controller
   const saveStatusEl = document.getElementById("save-status");
   const saveTimeEl = document.getElementById("save-time");

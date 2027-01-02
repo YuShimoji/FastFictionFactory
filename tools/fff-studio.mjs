@@ -586,6 +586,12 @@ function renderRoleOptions(selected = "picture") {
     `<option value="${val}"${val === selected ? " selected" : ""}>${escape(label)}</option>`).join("");
 }
 
+// The full lists go out once; a select carries only its current choice until its
+// panel opens. Repeating them per use made a 48-line scene take seconds to load.
+function renderLazySelect(name, list, currentOption) {
+  return `<select name="${name}" data-fill="${list}">${currentOption}</select>`;
+}
+
 function renderAssetOptions(assets, selectedId = "") {
   if (!assets.length) return `<option value="">（取り込み済みの素材はありません）</option>`;
   return assets.map(a =>
@@ -593,12 +599,12 @@ function renderAssetOptions(assets, selectedId = "") {
   ).join("");
 }
 
-function renderCueOptions(edit, selectedId = "") {
+function renderCueOptions(edit) {
   const opts = [`<option value="">（同じ出来事に追従）</option>`];
   for (const s of edit.scenes) {
     for (const ev of s.events) {
       const label = `${s.omitted ? "[省略] " : ""}${s.title} / ${ev.text.slice(0, 20)}`;
-      opts.push(`<option value="${escape(ev.id)}"${ev.id === selectedId ? " selected" : ""}>${escape(label)}</option>`);
+      opts.push(`<option value="${escape(ev.id)}">${escape(label)}</option>`);
     }
   }
   return opts.join("");
@@ -652,7 +658,7 @@ function renderUseEditor(file, edit, scene, use, {
         <option value="asset"${use.assetVersionId !== null ? " selected" : ""}>取り込み済み素材を割り当て</option>
         <option value="missing"${use.assetVersionId === null ? " selected" : ""}>不足（未着・保留）</option>
       </select></label>
-      <label>割り当てる素材（既存）<select name="assetVersionId">${renderAssetOptions(assets, use.assetVersionId ?? "")}</select></label>
+      <label>割り当てる素材（既存）${renderLazySelect("assetVersionId", "asset-options", asset ? renderAssetOptions([asset], asset.id) : "")}</label>
       <label>不足理由（不足時）<input name="missing" value="${escape(use.missing ?? "")}" placeholder="例: 人声が未着"></label>
       <div class="grid-2">
         <label>尺・仮尺 (ms)<input name="durationMs" type="number" min="1" value="${escape(use.durationMs ?? "")}"></label>
@@ -663,7 +669,7 @@ function renderUseEditor(file, edit, scene, use, {
         <label>使用終了 outMs<input name="outMs" type="number" min="1" value="${escape(use.outMs ?? "")}"></label>
       </div>
       <div class="grid-2">
-        <label>合図先の出来事<select name="cueEventId">${renderCueOptions(edit, use.cueEventId ?? "")}</select></label>
+        <label>合図先の出来事${renderLazySelect("cueEventId", "cue-options", `<option value="${escape(use.cueEventId ?? "")}" selected></option>`)}</label>
         <label>合図からのずれ (ms)<input name="cueOffsetMs" type="number" min="0" value="${escape(use.cueOffsetMs ?? "")}"></label>
       </div>
       ${isVisual ? `<p class="muted">切り抜き（元画の画素座標。4つすべて入力または空）</p>
@@ -962,7 +968,7 @@ function renderInspector(file, edit, scene, {
           <option value="missing" selected>不足（未着のまま枠だけ作る）</option>
           <option value="asset">取り込み済み素材を割り当て</option>
         </select></label>
-        <label>素材（既存）<select name="assetVersionId">${renderAssetOptions(assets)}</select></label>
+        <label>素材（既存）${renderLazySelect("assetVersionId", "asset-options", "")}</label>
         <label>不足理由<input name="missing" value="未着" placeholder="例: 人声が未着"></label>
         <label>仮尺・尺 (ms、任意)<input name="durationMs" type="number" min="1" placeholder="例: 3000"></label>
         <button class="primary small" type="submit">使用箇所を追加</button>
@@ -1040,6 +1046,8 @@ function renderInspector(file, edit, scene, {
   </details>` : "";
 
   return `<aside class="inspector">
+    <template id="asset-options">${renderAssetOptions(assets)}</template>
+    <template id="cue-options">${renderCueOptions(edit)}</template>
     <div class="row spread">
       <h1>${escape(scene.title)}</h1>
       <div class="row">

@@ -604,3 +604,21 @@ test("exportDraft は書き出し時に作業案を固定版として保存し�
   assert.equal(project.revisions[0].edit.scenes[0].events[0].text, "導入");
   assert.equal(project.revisions[1].edit.scenes[0].events[0].text, "改訂後");
 });
+
+test("長い静止画をつないでも、狙いのコマ数から1コマもずれない", async () => {
+  const dir = makeTempDir();
+  const project = createProject("stills", "静止画の連結");
+  const lengths = [109483, 299410, 90714, 90052, 39306, 39479];
+  for (const [i, durationMs] of lengths.entries()) {
+    const png = join(dir, `${i}.png`);
+    const res = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=c=0x${i}0${i}0${i}0:s=32x18`, "-frames:v", "1", png]);
+    assert.equal(res.status, 0, res.stderr?.toString("utf8"));
+    const useId = `u${i}`;
+    const asset = await addAndAccept(project, png, { kind: "image", source: "試験用の色", purpose: "試写", useId });
+    project.draft.scenes.push({ id: `s${i}`, title: `${i}`, events: [{ id: `e${i}`, text: "静止画", durationMs }],
+      uses: [{ id: useId, eventId: `e${i}`, role: "picture", assetVersionId: asset.id }] });
+  }
+  fixRevision(project, "r1");
+  const { probe } = await exportRevision(project, "r1", { outputDir: dir, settings: { width: 32, height: 18 } });
+  assert.equal(probe.nbReadFrames, Math.round(lengths.reduce((a, b) => a + b) * 30 / 1000));
+});

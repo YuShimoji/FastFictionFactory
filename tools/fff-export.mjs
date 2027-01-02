@@ -305,7 +305,8 @@ function buildFilterGraph({ segments, audioClips, settings, totalFrames, totalSa
     );
     if (seg.use.role === "picture") {
       const idx = registerInput(seg.asset.path);
-      chain.push("loop=loop=-1:size=1", `setpts=N/(${fps}*TB)`, `trim=end_frame=${segFrames}`, "setpts=PTS-STARTPTS");
+      // A still keeps the image demuxer's 1/25 timebase; counting frames in it drifts over a long cut.
+      chain.push("loop=loop=-1:size=1", `settb=1/${fps}`, "setpts=N", `trim=end_frame=${segFrames}`);
       lines.push(`[${idx}:v]${chain.join(",")}${label}`);
     } else {
       const inMs = seg.use.inMs ?? 0;
@@ -313,7 +314,7 @@ function buildFilterGraph({ segments, audioClips, settings, totalFrames, totalSa
       const readDurSec = ((segDurMs + 500) / 1000).toFixed(6);
       const opts = inMs > 0 ? ["-ss", formatSec(inMs), "-t", readDurSec] : ["-t", readDurSec];
       const idx = registerInput(seg.asset.path, opts);
-      chain.push(`fps=${fps}`, "setpts=PTS-STARTPTS", `trim=end_frame=${segFrames}`, "setpts=PTS-STARTPTS");
+      chain.push(`fps=${fps}`, `settb=1/${fps}`, "setpts=N", `trim=end_frame=${segFrames}`);
       lines.push(`[${idx}:v]${chain.join(",")}${label}`);
     }
   }
