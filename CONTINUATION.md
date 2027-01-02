@@ -14,7 +14,7 @@
 |---|---|---|
 | C1 構成（メモ・原典から場面・人物・出来事の構成案） | 原典の範囲を人が一つずつ選ぶ所まで。構成案と採否の画面が無い | FF-039 |
 | C2 一本を書き出す | 『双子の星』一の試写版（11分08秒、語りと字幕112件）を通常の画面だけで作り、再開後も開けた。本人の試写と、「倒れる・迎え」の画が残る | FF-018 |
-| C3 直して再試写 | 使用箇所だけの差し替えと、旧版からの別案は動く。印・戻り先の案内・二版の比較が無い | FF-019〜023 |
+| C3 直して再試写 | 使用箇所だけの差し替えと、旧版からの別案は動く。再生を止めずに印と感想を残せる（FF-019）。戻り先の案内・変更の影響表示・二版の比較が無い | FF-019〜023 |
 | C4 別題材 | 『手袋を買いに』の素材候補9点（`board/out/FF-024.md`、採否は未定）。全編を語る人声が無い。実績も無い | FF-024〜026 |
 | C5 シリーズ（第2話） | 引き継ぎが無い | FF-040 |
 | C6 出口（公開用の書き出し条件） | クレジット文・出所表・欠けの確認は「公開の準備」画面で動く。試写版は素材の出所が未記入で「公開用は未完」。公開用の実物はまだ無い | FF-038 |
@@ -24,9 +24,9 @@
 設計・操作試作・製品の部品（FF-001〜017）は終わり、今は実作品で一周させる段。カードごとの状態は `board/cards/` が正本で、ここへは写さない。取り方は [board/README.md](board/README.md)。
 
 - 『双子の星』B1 の画・音の採否は `board/out/FF-008.md`、「倒れる・迎え」の画の候補は `board/out/FF-036.md`（未採用）、語りの声は `board/out/FF-034.md`（仮に VOICEVOX ずんだもん）。
-- 保存 `tools/fff-project.mjs`、持込 `tools/fff-assets.mjs`、時間配分 `tools/fff-timing.mjs`、書き出し `tools/fff-export.mjs`、公開の準備 `tools/fff-publish.mjs`、試写 `tools/fff-screening.mjs`、画面 `tools/fff-studio.mjs`。
+- 保存 `tools/fff-project.mjs`、持込 `tools/fff-assets.mjs`、時間配分 `tools/fff-timing.mjs`、書き出し `tools/fff-export.mjs`、公開の準備 `tools/fff-publish.mjs`、試写 `tools/fff-screening.mjs`、印と感想 `tools/fff-marks.mjs`、画面 `tools/fff-studio.mjs`。
 
-製品はルートで `node tools/fff-studio.mjs` を実行し、表示されたローカル URL を開く。保存先は `projects/`。編集画面の「試写に使う素材と不足」で使用箇所ごとの利用条件を確認し「試写用に書き出す」。成功した動画は `projects/_exports/` に残り、「全編の試写」で切り替えられる。Edge と Playwright を使う再開試験は `node tests/fff-studio.e2e.mjs`（Playwright の親ディレクトリを NODE_PATH に指定）。
+製品はルートで `node tools/fff-studio.mjs` を実行し、表示されたローカル URL を開く。保存先は `projects/`。編集画面の「試写に使う素材と不足」で使用箇所ごとの利用条件を確認し「試写用に書き出す」。成功した動画は `projects/_exports/` に残り、「全編の試写」で切り替えられる。再生中に M キーで印が付き、感想と範囲は後で足す。Edge と Playwright を使う再開試験は `node tests/fff-studio.e2e.mjs`（Playwright の親ディレクトリを NODE_PATH に指定）。
 操作試作 `prototypes/walkthrough/index.html` は控え（FF-031〜033）。旧作の画面は `public/review/index.html`。
 
 ## 判断待ち

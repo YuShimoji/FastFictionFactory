@@ -493,28 +493,198 @@
     function showWatch(saved) {
       const ranges = saved?.ranges || [];
       const sec = ms => (ms / 1000).toFixed(2) + "秒";
-      const complete = ranges.length === 1 && ranges[0][0] === 0 &&
-        ranges[0][1] >= Math.round(video.duration * 1000) - 1;
       watch.textContent = !ranges.length ? "未視聴" :
-        (complete ? "全編視聴済み" : "途中") + " ・ 位置 " + sec(saved.position) +
+        (saved.complete ? "全編視聴済み" : "途中") + " ・ 位置 " + sec(saved.position) +
         " ・ 見た範囲 " + ranges.map(([a,b]) => sec(a) + "〜" + sec(b)).join("、");
     }
-    function saveWatch() {
-      if (!selected || !video.readyState || !Number.isFinite(video.duration)) return;
-      lastWrite = Date.now();
-      const id = selected;
+    const canWatch = () => selected && video.readyState && Number.isFinite(video.duration);
+    function watchFields() {
       const played = video.played;
       const ranges = Array.from({ length: played.length }, (_,i) =>
         [Math.round(played.start(i)*1000), Math.round(played.end(i)*1000)]);
-      const position = Math.round(video.currentTime*1000);
-      request(new URLSearchParams({ action: "watch", id, position, ranges: JSON.stringify(ranges) }))
+      return { id: selected, position: Math.round(video.currentTime*1000), ranges: JSON.stringify(ranges) };
+    }
+    function saveWatch() {
+      if (!canWatch()) return;
+      lastWrite = Date.now();
+      const id = selected;
+      request(new URLSearchParams({ action: "watch", ...watchFields() }))
         .then(result => {
           const saved = result.outputs.find(o => o.id === id)?.watch;
           const item = state.outputs.find(o => o.id === id);
+          const finished = saved?.complete && !item?.watch?.complete;
           if (item) item.watch = saved;
           if (id === selected) showWatch(saved);
+          if (finished) showMarks();
         }).catch(err => showError("試写位置を保存できません ・ " + err.message));
     }
+    const markList = document.getElementById("mark-list");
+    const markStatus = document.getElementById("mark-status");
+    const wholeForm = document.getElementById("whole-form");
+    const reactions = [...wholeForm.elements.reaction.options].map(o => [o.value, o.text]);
+    const clock = ms => Math.floor(ms / 60000) + ":" + (ms % 60000 / 1000).toFixed(1).padStart(4, "0");
+    const unsaved = new Set();
+    const el = (tag, props = {}, ...children) => {
+      const node = Object.assign(document.createElement(tag), props);
+      node.append(...children);
+      return node;
+    };
+    function keepMarks(result) {
+      for (const next of result.outputs) {
+        const item = state.outputs.find(o => o.id === next.id);
+        if (item) Object.assign(item, { marks: next.marks, watch: next.watch });
+      }
+      showMarks();
+    }
+    const conditionText = mark => {
+      const c = mark.conditions;
+      return [
+        mark.watch.complete ? "全編を見た後" : "途中までの試写",
+        "subtitles" in c ? "字幕" + (c.subtitles ? "あり" : "なし") : "",
+        c.muted ? "消音" : "volume" in c ? "音量 " + Math.round(c.volume * 100) + "%" : "",
+        c.rate && c.rate !== 1 ? c.rate + "倍速" : "",
+      ].filter(Boolean).join(" ・ ");
+    };
+    // 欄は一度だけ作る。定期の更新で作り直すと、書きかけの感想が消える。
+    function markItem(mark) {
+      const moment = mark.scope === "moment";
+      const saved = el("span", { className: "muted", role: "status" });
+      const range = { startMs: mark.startMs, endMs: mark.endMs };
+      const reaction = el("select", {}, ...reactions.map(([value, label]) => new Option(label, value)));
+      reaction.value = mark.reaction;
+      const text = el("textarea", { rows: 2, maxLength: 5000, value: mark.text });
+      let timer, version = 0;
+      async function save(values) {
+        const mine = ++version;
+        saved.textContent = "保存中";
+        try {
+          const result = await request(new URLSearchParams({ action: "mark-edit", mark: mark.id, ...values }));
+          keepMarks(result);
+          if (mine === version && !timer) { unsaved.delete(flush); saved.textContent = "保存済み"; }
+          return true;
+        } catch (err) {
+          saved.textContent = "未保存 ・ " + err.message;
+          return false;
+        }
+      }
+      function flush() {
+        clearTimeout(timer);
+        timer = null;
+        return save({ text: text.value, reaction: reaction.value });
+      }
+      text.oninput = () => {
+        unsaved.add(flush);
+        saved.textContent = "未保存";
+        clearTimeout(timer);
+        timer = setTimeout(flush, 700);
+      };
+      text.onblur = () => { if (timer) flush(); };
+      reaction.onchange = () => { unsaved.add(flush); flush(); };
+      const remove = el("button", { className: "small", textContent: "取り消す" });
+      remove.onclick = async () => {
+        if (unsaved.has(flush) && !await flush()) return;
+        try {
+          keepMarks(await request(new URLSearchParams({ action: "mark-remove", mark: mark.id })));
+          const undo = el("button", { className: "small", textContent: "元に戻す" });
+          undo.onclick = async () => {
+            try {
+              keepMarks(await request(new URLSearchParams({ action: "mark-restore", mark: mark.id })));
+              markStatus.textContent = "印を戻しました";
+            } catch (err) { markStatus.textContent = "戻せません ・ " + err.message; }
+          };
+          markStatus.replaceChildren("印を取り消しました ", undo);
+          undo.focus();
+        } catch (err) { saved.textContent = "取り消せません ・ " + err.message; }
+      };
+      const node = el("li");
+      node.dataset.mark = mark.id;
+      const head = el("div", { className: "row" });
+      if (moment) {
+        const open = el("button", { className: "small", textContent: clock(mark.atMs) + " を開く" });
+        open.onclick = () => { video.pause(); video.currentTime = (range.startMs ?? mark.atMs) / 1000; };
+        head.append(open, el("strong", { textContent: [mark.context.sceneTitle, mark.context.eventText].filter(Boolean).join(" ・ ") }));
+      } else head.append(el("strong", { textContent: "全体の感想" }));
+      head.append(remove);
+      node.append(head);
+      if (mark.context.missing.length) node.append(el("p", { className: "mark-missing",
+        textContent: "この時の不足 ・ " + mark.context.missing.map(m => m.reason).join("、") }));
+      node.append(el("div", { className: "row mark-fields" }, el("label", {}, "反応（任意）", reaction), el("label", { className: "mark-text" }, "感想", text)));
+      if (moment) {
+        const label = el("span");
+        const show = () => { clear.hidden = range.startMs === undefined; label.textContent = range.startMs === undefined ? "範囲なし（印の時刻だけ）" : "範囲 " + clock(range.startMs) + "〜" + clock(range.endMs); };
+        const setRange = async next => {
+          const before = { ...range };
+          Object.assign(range, next);
+          if (!await save({ startMs: range.startMs ?? "", endMs: range.endMs ?? "" })) Object.assign(range, before);
+          show();
+        };
+        const here = () => Math.round(video.currentTime * 1000);
+        const from = el("button", { className: "small", textContent: "今の位置から" });
+        from.onclick = () => setRange({ startMs: here(), endMs: range.endMs ?? mark.atMs });
+        const to = el("button", { className: "small", textContent: "今の位置まで" });
+        to.onclick = () => setRange({ startMs: range.startMs ?? mark.atMs, endMs: here() });
+        const clear = el("button", { className: "small", textContent: "範囲を外す" });
+        clear.onclick = () => setRange({ startMs: undefined, endMs: undefined });
+        show();
+        node.append(el("div", { className: "row" }, label, from, to, clear));
+      }
+      const details = el("details", {}, el("summary", { textContent: "印を付けた時の記録" }), el("p", { textContent: conditionText(mark) }));
+      if (moment) details.append(el("p", { textContent: "素材 ・ " + (mark.context.uses.map(u => u.name).join("、") || "なし") }));
+      const intent = [mark.intent.presentation, mark.intent.revisionLabel, mark.intent.revisionNote].filter(Boolean).join(" ・ ");
+      if (intent) details.append(el("p", { textContent: "作品の見せ方・版のメモ ・ " + intent }));
+      node.append(details, saved);
+      return node;
+    }
+    function showMarks() {
+      const item = state.outputs.find(o => o.id === selected);
+      const marks = (item?.marks ?? []).filter(m => !m.removedAt)
+        .sort((a,b) => (a.atMs ?? Infinity) - (b.atMs ?? Infinity) || a.createdAt.localeCompare(b.createdAt));
+      const others = state.outputs.filter(o => o.id !== selected)
+        .reduce((n,o) => n + o.marks.filter(m => !m.removedAt).length, 0);
+      document.getElementById("marks-title").textContent = "この動画の印と感想 " + marks.length + "件" +
+        (others ? "（ほかの動画に " + others + "件）" : "");
+      document.getElementById("whole-scope").textContent = item?.watch?.complete
+        ? "全編を見た後の感想として残ります。" : "まだ途中までの試写なので、途中までの感想として残ります。";
+      const existing = new Map([...markList.children].map(node => [node.dataset.mark, node]));
+      const wanted = marks.map(m => existing.get(m.id) ?? markItem(m));
+      for (const node of existing.values()) if (!wanted.includes(node)) node.remove();
+      // 位置が合っている欄は動かさない。動かすと入力中のフォーカスが外れる。
+      wanted.forEach((node, i) => { if (markList.children[i] !== node) markList.insertBefore(node, markList.children[i] ?? null); });
+    }
+    async function addMark(values) {
+      if (!canWatch()) throw Error("動画を再生できる状態になってから付けてください。");
+      const conditions = JSON.stringify({
+        subtitles: [...video.textTracks].some(t => t.mode === "showing"),
+        muted: video.muted, volume: video.volume, rate: video.playbackRate, width: innerWidth,
+      });
+      keepMarks(await request(new URLSearchParams({ action: "mark", ...watchFields(), conditions, ...values })));
+    }
+    const markNow = async () => {
+      const at = Math.round(video.currentTime * 1000);
+      try {
+        await addMark({ scope: "moment" });
+        markStatus.textContent = clock(at) + " に印を付けました";
+      } catch (err) { markStatus.textContent = "印を保存できません ・ " + err.message; }
+    };
+    document.getElementById("mark-add").onclick = markNow;
+    document.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() !== "m" || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+      if (event.target.closest?.("input, textarea, select, [contenteditable]") || !canWatch()) return;
+      event.preventDefault();
+      markNow();
+    });
+    wholeForm.onsubmit = async event => {
+      event.preventDefault();
+      const button = wholeForm.querySelector("button");
+      button.disabled = true;
+      try {
+        await addMark({ scope: "whole", reaction: wholeForm.elements.reaction.value, text: wholeForm.elements.text.value });
+        wholeForm.reset();
+        markStatus.textContent = "全体の感想を保存しました";
+      } catch (err) { markStatus.textContent = "感想を保存できません ・ " + err.message; }
+      button.disabled = false;
+    };
+    window.addEventListener("pagehide", () => { for (const flush of unsaved) flush(); });
     video.ontimeupdate = () => {
       if (!video.paused && Date.now() - lastWrite > 1500) saveWatch();
     };
@@ -529,10 +699,13 @@
       document.getElementById("screening-excluded").textContent = item.excluded.length
         ? "不足・除外 " + item.excluded.join("、") : "";
       document.getElementById("screening-publish").href = "/publish?" + new URLSearchParams({ file: projectFile, id: item.id });
-      if (selected === item.id && video.hidden === !item.available) return;
+      if (selected === item.id && video.hidden === !item.available) return showMarks();
       saveWatch();
       video.pause();
       selected = item.id;
+      markStatus.textContent = "";
+      showMarks();
+      document.getElementById("mark-add").disabled = !item.available;
       video.replaceChildren();
       video.removeAttribute("src");
       video.hidden = !item.available;

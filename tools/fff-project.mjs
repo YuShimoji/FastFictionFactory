@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { validateImportedAsset } from "./fff-assets.mjs";
+import { marksPreserved, validateMarks } from "./fff-marks.mjs";
 
 // One local writer per file. Array order controls playback, IDs survive reordering.
 // assetVersions use content identifiers. A relocated file keeps the same ID.
@@ -132,6 +133,7 @@ function validate(project) {
         startMs >= 0 && endMs > startMs, "placement interval");
     }
   }
+  validateMarks(project);
 }
 
 function freeze(value) {
@@ -275,6 +277,7 @@ function protectHistory(previous, project) {
   for (const key of ["revisions", "exports"]) {
     check(isDeepStrictEqual(previous[key], project[key].slice(0, previous[key].length)), key);
   }
+  check(marksPreserved(previous, project), "marks");
   const assets = index(project.assetVersions, "assetVersions");
   for (const { id, kind } of previous.assetVersions) {
     check(assets.get(id)?.kind === kind, "asset version identity");

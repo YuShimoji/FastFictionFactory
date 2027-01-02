@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { reviewAsset } from "./fff-assets.mjs";
 import { exportRevision } from "./fff-export.mjs";
+import { editMarks, watchedAll } from "./fff-marks.mjs";
 import { fixRevision, loadProject, recordExport, saveProject } from "./fff-project.mjs";
 
 const active = new Map();
@@ -56,7 +57,7 @@ function start(path, project, data) {
   return confirmed;
 }
 
-function remember(path, project, data) {
+function remember(project, data) {
   const output = project.exports.find(e => e.id === data.get("id"));
   if (!output) throw Error("試写対象が見つかりません。");
   const position = Number(data.get("position"));
@@ -79,14 +80,16 @@ function remember(path, project, data) {
   }
   saved.ranges = merged;
   project.lastScreening = output.id;
-  saveProject(path, project);
 }
 
 export function screening(path, project, data) {
   const action = data.get("action");
   const confirmed = action === "start" ? start(path, project, data) : [];
   if (action === "cancel" && project.screeningJob?.id === data.get("id")) active.get(path)?.controller.abort();
-  if (action === "watch") remember(path, project, data);
+  // 印には、付けた時点までの視聴範囲を添えるので、先に視聴の記録を進める。
+  if (action === "watch" || action === "mark") remember(project, data);
+  if (action?.startsWith("mark")) editMarks(project, data);
+  if (action === "watch" || action?.startsWith("mark")) saveProject(path, project);
   const job = project.screeningJob;
   const running = active.get(path);
   const changed = id => !isDeepStrictEqual(project.revisions.find(r => r.id === id)?.edit, project.draft);
@@ -95,11 +98,15 @@ export function screening(path, project, data) {
       ...(job.state !== "running" ? {} : running ? { message: running.stage }
         : { state: "cancelled", message: "書き出し中断 ・ 成功記録なし" }) },
     last: project.lastScreening, confirmed,
-    outputs: project.exports.filter(e => e.mode === "preview").reverse().map(e => ({
+    outputs: project.exports.filter(e => e.mode === "preview").reverse().map(e => {
+      const watch = project.screenings?.find(w => w.id === e.id);
+      return {
       id: e.id, revisionId: e.revisionId, createdAt: e.createdAt, changed: changed(e.revisionId),
       available: !!e.files?.video && existsSync(e.files.video), subtitles: !!e.files?.subtitles,
       excluded: (e.excluded ?? []).map(item => item.role + " ・ " + item.reason),
-      watch: project.screenings?.find(w => w.id === e.id),
-    })),
+      watch: watch && { ...watch, complete: watchedAll(e, watch.ranges) },
+      marks: (project.marks ?? []).filter(m => m.exportId === e.id),
+      };
+    }),
   };
 }

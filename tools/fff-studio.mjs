@@ -16,6 +16,7 @@ import {
 } from "./fff-project.mjs";
 import { calculateTiming } from "./fff-timing.mjs";
 import { publishHtml, publishSheet } from "./fff-publish.mjs";
+import { REACTIONS } from "./fff-marks.mjs";
 import { screening } from "./fff-screening.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -1233,7 +1234,24 @@ async function workspace(file, p, { focusUse = "", back = null } = {}) {
       <div id="screening-excluded"></div>
       <a id="screening-publish">公開の準備（不足の確認・クレジット・出所表）</a>
       <video controls playsinline preload="metadata" aria-label="全編の試写" style="width:100%;max-height:52vh;background:#111"></video>
+      <div class="row mark-bar">
+        <button class="primary" id="mark-add">印を付ける（M）</button>
+        <span role="status" id="mark-status"></span>
+      </div>
       <div id="screening-watch"></div>
+      <section id="marks" aria-label="印と感想">
+        <h3 id="marks-title"></h3>
+        <p class="muted" id="marks-hint">再生しながら M キーかボタンで印だけを残し、範囲と感想は後で足せます。</p>
+        <ol id="mark-list"></ol>
+        <details id="whole-mark"><summary>全体の感想を残す</summary>
+          <form id="whole-form">
+            <p class="muted" id="whole-scope"></p>
+            <label>反応（任意）<select name="reaction"><option value="">選ばない</option>${REACTIONS.map(r => `<option>${r}</option>`).join("")}</select></label>
+            <label>感想<textarea name="text" rows="3" maxlength="5000"></textarea></label>
+            <button type="submit">全体の感想を保存</button>
+          </form>
+        </details>
+      </section>
     </div>
   </section>`;
 

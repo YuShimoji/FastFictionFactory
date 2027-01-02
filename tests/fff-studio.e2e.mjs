@@ -667,6 +667,116 @@ test("FF-017: 通常起動で試写・中断・出力中の編集と再開", asy
   assert.deepEqual(errors, []);
 });
 
+test("FF-019: 再生を止めずに印を付け、感想を後で足し、再起動と新しい版の後も元の動画に残る", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "fff-marks-ui-"));
+  mkdirSync(join(cwd, "projects"));
+  const outputDir = join(cwd, "projects", "_exports");
+  const project = createProject("marks-ui", "印の操作試験");
+  const image = fileURLToPath(new URL("../artifacts/fff-current-review-screenshot.png", import.meta.url));
+  const picture = await importAsset(project, image, { kind: "image", source: "screen.png" });
+  project.draft.scenes.push(
+    { id: "s1", title: "はじめ", events: [{ id: "e1", text: "着く", durationMs: 4000 }], uses: [{ id: "u1", eventId: "e1", role: "picture", assetVersionId: picture.id }] },
+    { id: "s2", title: "おわり", events: [{ id: "e2", text: "帰る", durationMs: 4000 }], uses: [{ id: "u2", eventId: "e2", role: "picture", assetVersionId: null, missing: "帰りの画がない" }] });
+  reviewAsset(picture, { useId: "u1", purpose: "試写", terms: "試験のみ", confirmed: true, decision: "accepted" });
+  const { exportRecord } = await exportDraft(project, { outputDir, record: true });
+  const path = join(cwd, "projects", "marks-ui.json");
+  saveProject(path, project);
+  const browser = await chromium.launch({ channel: "msedge" });
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async () => {
+    const server = spawn(process.execPath, [studio], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+    t.after(() => server.kill());
+    const [url] = await once(server.stdout, "data");
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12000);
+    page.on("pageerror", err => errors.push(err.message));
+    await page.goto(url.toString().trim().replace(/\/$/, "") + "/work?file=marks-ui.json");
+    await page.waitForFunction(() => document.querySelector("#screening video").readyState >= 2);
+    return { server, page };
+  };
+  let { server, page } = await open();
+  const marks = () => loadProject(path).marks ?? [];
+  const items = () => page.locator("#mark-list > li");
+  const video = () => page.locator("#screening video");
+
+  await video().evaluate(v => { v.muted = true; return v.play(); });
+  await page.waitForFunction(() => document.querySelector("#screening video").currentTime > 0.5);
+  await page.keyboard.press("m");
+  await items().first().waitFor();
+  assert.equal(await video().evaluate(v => v.paused), false, "印を付けても再生は続く");
+  await page.waitForFunction(() => document.querySelector("#screening video").currentTime > 4.3);
+  await page.locator("#mark-add").click();
+  await items().nth(1).waitFor();
+  assert.equal(await video().evaluate(v => v.paused), false);
+  assert.match(await items().nth(1).innerText(), /おわり ・ 帰る[\s\S]*この時の不足 ・ 帰りの画がない/);
+  await page.locator("#whole-mark summary").click();
+  await page.locator("#whole-scope").filter({ hasText: "途中までの感想" }).waitFor();
+  await page.waitForFunction(() => document.querySelector("#screening video").ended);
+  await page.locator("#screening-watch").filter({ hasText: "全編視聴済み" }).waitFor();
+  await page.locator("#whole-scope").filter({ hasText: "全編を見た後" }).waitFor();
+  const at = marks().map(m => m.atMs);
+
+  // 感想の欄で m を打っても、印は増えない。打ってすぐ閉じても残る。
+  const text = items().first().locator("textarea");
+  await text.click();
+  await page.keyboard.type("mmm もう少し長く");
+  await page.locator("#whole-form select").selectOption("うまく言えない");
+  await page.locator("#whole-form").getByRole("button").click();
+  await items().nth(2).filter({ hasText: "全体の感想" }).waitFor();
+  await items().first().locator("select").selectOption("気になる");
+  await video().evaluate(v => { v.currentTime = 2; });
+  await items().first().getByRole("button", { name: "今の位置まで" }).click();
+  await items().first().getByText(/範囲 0:0.*〜0:02\.0/).waitFor();
+  // 始まりが終わりより後になる指定は断り、前の範囲を残す。
+  await video().evaluate(v => { v.currentTime = 3; });
+  await items().first().getByRole("button", { name: "今の位置から" }).click();
+  await items().first().getByText(/未保存 ・ 印の範囲/).waitFor();
+  await items().first().getByText(/範囲 0:0.*〜0:02\.0/).waitFor();
+  await items().nth(1).getByRole("button", { name: "取り消す" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#mark-list > li").length === 2);
+  await page.getByRole("button", { name: "元に戻す" }).click();
+  await items().nth(2).waitFor();
+  await items().nth(1).locator("textarea").click();
+  await page.keyboard.type("閉じる直前");
+  const closing = page.waitForRequest(r => r.postData()?.includes("mark-edit"));
+  await page.goto("about:blank");
+  await closing;
+  for (let i = 0; i < 50 && marks()[1].text !== "閉じる直前"; i++) await new Promise(r => setTimeout(r, 100));
+  const before = marks();
+  assert.deepEqual(before.map(m => [m.text, m.reaction, m.watch.complete]),
+    [["mmm もう少し長く", "気になる", false], ["閉じる直前", "", false], ["", "うまく言えない", true]]);
+  assert.deepEqual(before.map(m => m.atMs), at.concat(undefined));
+  assert.deepEqual([before[0].exportId, before[0].context.eventId, before[0].conditions.muted], [exportRecord.id, "e1", true]);
+  await page.close();
+  server.kill();
+  await once(server, "exit");
+
+  const next = loadProject(path);
+  next.draft.scenes[0].events[0].durationMs = 6000;
+  await exportDraft(next, { outputDir, record: true });
+  saveProject(path, next);
+  ({ server, page } = await open());
+  assert.deepEqual(marks(), before);
+  const list = page.locator("#screening-list");
+  const newer = next.exports.at(-1).id;
+  await list.selectOption(newer);
+  await page.locator("#marks-title").filter({ hasText: "0件（ほかの動画に 3件）" }).waitFor();
+  await list.selectOption(exportRecord.id);
+  await items().nth(2).waitFor();
+  await page.waitForFunction(() => document.querySelector("#screening video").readyState >= 2);
+  await items().nth(1).getByRole("button", { name: /を開く/ }).click();
+  await page.waitForFunction(ms => Math.abs(document.querySelector("#screening video").currentTime * 1000 - ms) < 60, before[1].atMs);
+  const shots = process.argv[2] || cwd;
+  mkdirSync(shots, { recursive: true });
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "横あふれ " + width);
+    await page.locator("#screening").screenshot({ path: join(shots, "ff019-" + width + ".png") });
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("FF-038: 試写の一覧から公開の準備を開き、書き出しの後から出所を記入する", async t => {
   const cwd = mkdtempSync(join(tmpdir(), "fff-publish-ui-"));
   mkdirSync(join(cwd, "projects"));
