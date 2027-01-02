@@ -40,4 +40,4 @@ Recordinator の Task への書き込みは 2026-12-19 に止めた。結果は�
 
 md を増やす commit（`board/out/` の結果など）は、本文に「Growth-Ok: 理由」を書き、同じ commit で次の行の md を現在値にする。
 
-growth-baseline: files=491 md=201 worktrees=1
+growth-baseline: files=491 md=202 worktrees=1
